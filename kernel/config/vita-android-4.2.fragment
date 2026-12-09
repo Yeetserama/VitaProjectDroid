@@ -214,3 +214,16 @@ CONFIG_FB=y
 # The old psp2sgx research driver is not part of this project.
 # CONFIG_DRM_PSP2SGX is not set
 # CONFIG_VITA_GPU_PROBE is not set
+
+# ---------------------------------------------------------------------------
+# CPU frequency: LinuxOnVita vita-cpufreq (patches/kernel/0004)
+#
+# The driver owns the 111/166/222/333/444 MHz Cortex-A9 operating points
+# through the Pervasive BaseClk registers and the OPPs added to vita.dtsi.
+# ---------------------------------------------------------------------------
+CONFIG_CPU_FREQ=y
+CONFIG_CPU_FREQ_GOV_ONDEMAND=y
+CONFIG_CPU_FREQ_GOV_CONSERVATIVE=y
+CONFIG_CPU_FREQ_DEFAULT_GOV_ONDEMAND=y
+CONFIG_CPUFREQ_DT=y
+CONFIG_ARM_VITA_CPUFREQ=y

@@ -86,32 +86,53 @@ WORK="$ROOT/build/system-hals-stage"
 rm -rf "$WORK"
 mkdir -p "$WORK"
 
-CMDS="$WORK/debugfs.cmd"
-: > "$CMDS"
+LOG="$WORK/debugfs.log"
+: > "$LOG"
 
-need_file() {
-    [ -f "$HALS/$1" ] || die "missing $HALS/$1 (run scripts/build-hals.sh)"
+# Run one debugfs request at a time.  The old single batch file hid which
+# command failed and debugfs kept going after errors, so a failed write looked
+# like a successful install.  Each helper below checks the result and prints
+# the tail of the debugfs log on failure.
+debugfs_run() {
+    debugfs -w -R "$1" "$IMAGE" >>"$LOG" 2>&1
 }
 
-# debugfs's 'write' refuses to overwrite, so every install is rm+write.  A
-# failed rm on a fresh image is expected.
+debugfs_exists() {
+    debugfs -R "stat $1" "$IMAGE" 2>/dev/null | grep -q 'Inode:'
+}
+
+debugfs_fail() {
+    echo "--- debugfs log (last 20 lines) ---" >&2
+    tail -n 20 "$LOG" >&2 || true
+    echo "-----------------------------------" >&2
+    die "$1"
+}
+
+ensure_dir() {
+    if ! debugfs_exists "$1"; then
+        debugfs_run "mkdir $1" || debugfs_fail "could not create $1"
+    fi
+    debugfs_exists "$1" || debugfs_fail "directory does not exist after mkdir: $1"
+}
+
+remove_file() {
+    if debugfs_exists "$1"; then
+        debugfs_run "rm $1" || debugfs_fail "could not remove $1"
+    fi
+}
+
 stage_file() {
     local src=$1 dst=$2
-    printf 'rm %s\n' "$dst" >> "$CMDS"
-    printf 'write %s %s\n' "$src" "$dst" >> "$CMDS"
-    printf 'sif %s mode 0100644\n' "$dst" >> "$CMDS"
+    [ -f "$src" ] || die "missing $src (run scripts/build-hals.sh)"
+    remove_file "$dst"
+    debugfs_run "write $src $dst" || debugfs_fail "could not write $dst"
+    debugfs_exists "$dst" || debugfs_fail "file is missing after write: $dst"
+    debugfs_run "sif $dst mode 0100644" \
+        || debugfs_fail "could not set mode on $dst"
 }
 
-mkdir_cmd() {
-    printf 'mkdir %s\n' "$1" >> "$CMDS"
-}
-
-remove_cmd() {
-    printf 'rm %s\n' "$1" >> "$CMDS"
-}
-
-printf 'mkdir /system/lib/egl\n' >> "$CMDS"
-printf 'mkdir /system/lib/hw\n' >> "$CMDS"
+ensure_dir /system/lib/egl
+ensure_dir /system/lib/hw
 
 # Remove everything first so switching from stage 3 back to stage 1 really
 # restores the stock EGL driver.
@@ -123,9 +144,8 @@ for path in \
     /system/lib/libGLESv1_CM_vita.so \
     /system/lib/egl/libEGL_vita.so \
     /system/lib/egl/libGLESv2_vita.so \
-    /system/lib/egl/libGLESv1_CM_vita.so \
-    /system/lib/egl/egl.cfg; do
-    remove_cmd "$path"
+    /system/lib/egl/libGLESv1_CM_vita.so; do
+    remove_file "$path"
 done
 
 case "$STAGE" in
@@ -135,8 +155,8 @@ case "$STAGE" in
 EOF
         ;;
     2)
-        need_file gralloc.vita.so
-        need_file hwcomposer.vita.so
+        # Stage 2 keeps Android's software GLES1 but replaces the buffer
+        # allocator and composer so frames can be page-flipped through DRM.
         stage_file "$HALS/gralloc.vita.so" /system/lib/hw/gralloc.vita.so
         stage_file "$HALS/hwcomposer.vita.so" /system/lib/hw/hwcomposer.vita.so
         cat > "$WORK/egl.cfg" <<'EOF'
@@ -144,12 +164,6 @@ EOF
 EOF
         ;;
     3)
-        need_file gralloc.vita.so
-        need_file hwcomposer.vita.so
-        need_file libEGL_vita.so
-        need_file libGLESv2_vita.so
-        need_file libGLESv1_CM_vita.so
-
         stage_file "$HALS/gralloc.vita.so" /system/lib/hw/gralloc.vita.so
         stage_file "$HALS/hwcomposer.vita.so" /system/lib/hw/hwcomposer.vita.so
 
@@ -169,19 +183,6 @@ esac
 
 stage_file "$WORK/egl.cfg" /system/lib/egl/egl.cfg
 
-echo "==> applying stage $STAGE to $IMAGE"
-debugfs -w -f "$CMDS" "$IMAGE" >/dev/null 2>&1 || true
-
-check_present() {
-    debugfs -R "stat $1" "$IMAGE" 2>/dev/null | grep -q 'Inode:'
-}
-
-check_absent() {
-    if debugfs -R "stat $1" "$IMAGE" 2>/dev/null | grep -q 'Inode:'; then
-        die "failed to remove $1"
-    fi
-}
-
 if [ "$STAGE" = "1" ]; then
     for path in \
         /system/lib/hw/gralloc.vita.so \
@@ -189,11 +190,15 @@ if [ "$STAGE" = "1" ]; then
         /system/lib/libEGL_vita.so \
         /system/lib/libGLESv2_vita.so \
         /system/lib/libGLESv1_CM_vita.so; do
-        check_absent "$path"
+        if debugfs_exists "$path"; then
+            debugfs_fail "failed to remove $path"
+        fi
     done
 else
-    check_present /system/lib/hw/gralloc.vita.so || die "gralloc.vita.so not installed"
-    check_present /system/lib/hw/hwcomposer.vita.so || die "hwcomposer.vita.so not installed"
+    debugfs_exists /system/lib/hw/gralloc.vita.so \
+        || debugfs_fail "gralloc.vita.so not installed"
+    debugfs_exists /system/lib/hw/hwcomposer.vita.so \
+        || debugfs_fail "hwcomposer.vita.so not installed"
 fi
 
 if [ "$STAGE" = "3" ]; then
@@ -204,11 +209,12 @@ if [ "$STAGE" = "3" ]; then
         /system/lib/egl/libEGL_vita.so \
         /system/lib/egl/libGLESv2_vita.so \
         /system/lib/egl/libGLESv1_CM_vita.so; do
-        check_present "$path" || die "$path not installed"
+        debugfs_exists "$path" || debugfs_fail "$path not installed"
     done
 fi
 
-check_present /system/lib/egl/egl.cfg || die "egl.cfg not installed"
+debugfs_exists /system/lib/egl/egl.cfg \
+    || debugfs_fail "egl.cfg not installed"
 
 echo "==> stage $STAGE installed"
 if [ "$STAGE" = "3" ]; then

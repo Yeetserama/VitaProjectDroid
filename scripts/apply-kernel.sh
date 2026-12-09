@@ -83,10 +83,14 @@ apply_patch() {
         # --directory.  The build directory may sit inside this project's
         # checkout, and git apply silently skips new files under an ignored
         # path such as build/ when it discovers that outer repository.
+        #
+        # Some upstream kernel files have CRLF line endings.  A Windows
+        # checkout with core.autocrlf=true hides that, but the Linux CI runner
+        # does not, so ignore end-of-line differences when matching context.
         if ! (cd "$(dirname "$normalized")" \
-                && git apply --recount --unsafe-paths \
+                && git apply --recount --unsafe-paths --ignore-space-change \
                     --directory="$KERNEL_SRC" --check "$normalized" \
-                && git apply --recount --unsafe-paths \
+                && git apply --recount --unsafe-paths --ignore-space-change \
                     --directory="$KERNEL_SRC" "$normalized"); then
             rm -f "$normalized"
             die "patch does not apply: $(basename "$patch")"
@@ -175,6 +179,7 @@ for sym in \
     CONFIG_ASHMEM \
     CONFIG_ANDROID_BINDER_IPC \
     CONFIG_ANDROID_LOW_MEMORY_KILLER \
+    CONFIG_ARM_VITA_CPUFREQ \
     CONFIG_BLK_DEV_LOOP \
     CONFIG_CGROUPS \
     CONFIG_MEMCG \
