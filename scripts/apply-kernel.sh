@@ -68,16 +68,28 @@ require_absent() {
 }
 
 apply_patch() {
-    local patch=$1
+    local patch=$1 normalized
     echo "==> applying $(basename "$patch")"
-    if git -C "$KERNEL_SRC" rev-parse --git-dir >/dev/null 2>&1; then
-        git -C "$KERNEL_SRC" apply --check "$patch" \
-            || die "patch does not apply: $(basename "$patch")"
-        git -C "$KERNEL_SRC" apply "$patch"
-    else
-        patch -p1 -d "$KERNEL_SRC" --batch --forward < "$patch" \
-            || die "patch does not apply: $(basename "$patch")"
+
+    # The tarball download is not a git repository, and patches 0002/0003 have
+    # stale hunk line counts.  git apply --recount handles both cases and works
+    # outside a repository.  Normalize CRLF first: a Git checkout on Windows
+    # can leave the vendored patch files with CRLF endings.
+    normalized=$(mktemp "${TMPDIR:-/tmp}/vita-patch.XXXXXX")
+    sed 's/\r$//' "$patch" > "$normalized"
+
+    if command -v git >/dev/null 2>&1; then
+        if ! (cd "$KERNEL_SRC" \
+                && git apply --recount --check "$normalized" \
+                && git apply --recount "$normalized"); then
+            rm -f "$normalized"
+            die "patch does not apply: $(basename "$patch")"
+        fi
+    elif ! patch -p1 -d "$KERNEL_SRC" --batch --forward < "$normalized"; then
+        rm -f "$normalized"
+        die "patch does not apply: $(basename "$patch")"
     fi
+    rm -f "$normalized"
 }
 
 [ -d "$KERNEL_SRC" ] || die "kernel tree not found: $KERNEL_SRC"
