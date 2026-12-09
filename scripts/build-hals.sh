@@ -66,6 +66,9 @@ mkdir -p "$OBJ_DIR" "$LIBS_DIR" "$OUT"
 "$NDK/ndk-build" \
     -C "$ROOT/hal" \
     -j"$JOBS" \
+    NDK_PROJECT_PATH="$ROOT/hal" \
+    APP_BUILD_SCRIPT="$ROOT/hal/Android.mk" \
+    NDK_APPLICATION_MK="$ROOT/hal/Application.mk" \
     NDK_OUT="$OBJ_DIR" \
     NDK_LIBS_OUT="$LIBS_DIR" \
     V=1

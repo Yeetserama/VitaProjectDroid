@@ -79,9 +79,15 @@ apply_patch() {
     sed 's/\r$//' "$patch" > "$normalized"
 
     if command -v git >/dev/null 2>&1; then
-        if ! (cd "$KERNEL_SRC" \
-                && git apply --recount --check "$normalized" \
-                && git apply --recount "$normalized"); then
+        # Run from the temporary directory and target the kernel tree with
+        # --directory.  The build directory may sit inside this project's
+        # checkout, and git apply silently skips new files under an ignored
+        # path such as build/ when it discovers that outer repository.
+        if ! (cd "$(dirname "$normalized")" \
+                && git apply --recount --unsafe-paths \
+                    --directory="$KERNEL_SRC" --check "$normalized" \
+                && git apply --recount --unsafe-paths \
+                    --directory="$KERNEL_SRC" "$normalized"); then
             rm -f "$normalized"
             die "patch does not apply: $(basename "$patch")"
         fi
@@ -93,6 +99,7 @@ apply_patch() {
 }
 
 [ -d "$KERNEL_SRC" ] || die "kernel tree not found: $KERNEL_SRC"
+KERNEL_SRC=$(cd "$KERNEL_SRC" && pwd)
 [ -f "$KERNEL_SRC/Makefile" ] || die "$KERNEL_SRC is not a kernel tree"
 [ -f "$INITRAMFS" ] || die "initramfs not found: $INITRAMFS (run build-initramfs.sh first)"
 command -v "${CROSS_COMPILE}gcc" >/dev/null 2>&1 || die "cross compiler ${CROSS_COMPILE}gcc not found"
