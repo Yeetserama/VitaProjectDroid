@@ -26,16 +26,29 @@ headers; apply them with `git apply --recount` (the build script does).
 
 ## Local changes
 
-The Android port modifies three vendored files. They are intentionally kept
-next to the upstream code so a re-vendor is a simple diff against
-`tools/vita-gles/` at the pinned commit:
+These vendored files carry small Android-port deltas. They are intentionally
+kept next to the upstream code so a re-vendor is a simple diff against the
+pinned commit:
 
-1. `tools/vita-gles/vita_egl.c` - Android platform/surface branches,
-   `ANativeWindow` backend hooks, `EGL_NATIVE_BUFFER_ANDROID`, and the
-   `vita.gles.mode=sgx` property.
-2. `tools/vita-gles/vita_gl1.c` - GCC 16 compatibility fixes (nested struct
+1. `patches/kernel/0001-enable-sd2vita-in-dts.patch` - the `I2C1` comment in
+   the pinned `vita1000.dts` uses an em dash, while the upstream patch context
+   has an ASCII hyphen. The deletion line was updated to match the tree; hunk
+   offsets and counts are unchanged.
+2. `patches/kernel/0004-vita-cpufreq-driver.patch` - the patch repeats the
+   `broken-cd`/`cap-sd-highspeed` addition already made by patch `0003`; the
+   duplicate hunk is removed so the series applies sequentially.
+3. `patches/kernel/0005-vita-drm-display-driver.patch` - the board-DTS tail
+   hunks target a slightly different pinned tree (`pstv.dts` has no SDIF nodes
+   and `vita1000.dts`/`vita2000.dts` end at `&sdif3`). The hunks are retargeted
+   to append the `display0`/`display1` overrides at the real end of each file;
+   the driver and UAPI additions are unchanged.
+4. `tools/vita-gles/vita_egl.c` - Android platform/surface branches,
+   `ANativeWindow` backend hooks, `EGL_NATIVE_BUFFER_ANDROID`, the
+   `vita.gles.mode=sgx` property, and an explicit `__system_property_set`
+   declaration (API 17's header only declares the getter).
+5. `tools/vita-gles/vita_gl1.c` - GCC 16 compatibility fixes (nested struct
    and a missing `glXGetConfig` prototype).
-3. The Android-only glue (`vita_egl_android.c`, `vita_gl1_android_shim.c`) and
+6. The Android-only glue (`vita_egl_android.c`, `vita_gl1_android_shim.c`) and
    build rules live in `hal/vita-gles/`, not here.
 
 See `hal/vita-gles/README.md` for the exact deltas and

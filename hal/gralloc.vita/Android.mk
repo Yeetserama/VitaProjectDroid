@@ -9,6 +9,6 @@ LOCAL_SRC_FILES := gralloc_vita.cpp
 LOCAL_C_INCLUDES := $(VITA_HAL_COMMON_INCLUDES)
 LOCAL_CFLAGS := -Wall -Wextra -Wno-unused-parameter
 LOCAL_CPPFLAGS := -fno-exceptions -fno-rtti
-LOCAL_SHARED_LIBRARIES := log
+LOCAL_LDLIBS := -llog
 
 include $(BUILD_SHARED_LIBRARY)

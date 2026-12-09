@@ -18,6 +18,9 @@
 #include <system/graphics.h>
 #include <sys/system_properties.h>
 
+/* API 17's header declares the getter but not the setter, which libc exports. */
+extern int __system_property_set(const char *key, const char *value);
+
 #include "vita_egl_android.h"
 #endif
 

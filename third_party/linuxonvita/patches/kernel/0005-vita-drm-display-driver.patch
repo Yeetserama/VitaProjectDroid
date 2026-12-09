@@ -2,9 +2,10 @@ diff --git a/arch/arm/boot/dts/pstv.dts b/arch/arm/boot/dts/pstv.dts
 index 03eb0d0..264a703 100644
 --- a/arch/arm/boot/dts/pstv.dts
 +++ b/arch/arm/boot/dts/pstv.dts
-@@ -44,3 +44,8 @@
- &sdif2 {
- 	status = "okay";
+@@ -24,4 +24,9 @@
+ 			status = "okay";
+ 		};
+ 	};
  };
 +
 +&display1 {
@@ -92,10 +93,11 @@ diff --git a/arch/arm/boot/dts/vita1000.dts b/arch/arm/boot/dts/vita1000.dts
 index de3dd07..ea77693 100644
 --- a/arch/arm/boot/dts/vita1000.dts
 +++ b/arch/arm/boot/dts/vita1000.dts
-@@ -54,3 +54,7 @@
+@@ -53,3 +53,7 @@
+ &sdif3 {
  	status = "okay";
  };
- 
++
 +&display0 {
 +	vita,panel-type = "oled";
 +	status = "okay";
@@ -104,10 +106,11 @@ diff --git a/arch/arm/boot/dts/vita2000.dts b/arch/arm/boot/dts/vita2000.dts
 index c6e8b53..163fa72 100644
 --- a/arch/arm/boot/dts/vita2000.dts
 +++ b/arch/arm/boot/dts/vita2000.dts
-@@ -53,3 +53,7 @@
+@@ -52,3 +52,7 @@
+ &sdif3 {
  	status = "okay";
  };
- 
++
 +&display0 {
 +	vita,panel-type = "lcd";
 +	status = "okay";

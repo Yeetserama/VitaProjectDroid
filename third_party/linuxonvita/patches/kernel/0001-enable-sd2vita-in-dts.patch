@@ -16,7 +16,7 @@ index ec05ab2a0..b67777c3c 100644
  	status = "okay";
  };
  
--/* I2C1 disabled - bus scan empty on PCH-1000 (no powered consumers) */
+-/* I2C1 disabled — bus scan empty on PCH-1000 (no powered consumers) */
 +&i2c1 {
 +	status = "okay";
 +};

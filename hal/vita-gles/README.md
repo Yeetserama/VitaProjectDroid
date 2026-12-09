@@ -70,7 +70,9 @@ directory against `tools/vita-gles/` at the pinned commit.
 
 ### `third_party/linuxonvita/tools/vita-gles/vita_egl.c`
 
-1. Include `<sys/system_properties.h>` on Android.
+1. Include `<sys/system_properties.h>` on Android and declare
+   `__system_property_set` explicitly; API 17's header declares only the
+   getter, although libc exports both.
 2. Add `VITA_PLAT_ANDROID` and `VITA_SURF_ANDROID` and the
    `struct vita_android_surf` field in the display/surface objects.
 3. `eglGetDisplay()` on Android ignores `display_id`, requests a surfaceless

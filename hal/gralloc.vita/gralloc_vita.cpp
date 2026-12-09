@@ -228,8 +228,9 @@ int vita_alloc(int w, int h, int format, int usage,
 
     *out_handle = handle;
     *out_stride = stride_px;
-    VITA_LOGD("alloc %dx%d fmt=%d usage=0x%x stride=%d size=%u fd=%d",
-              w, h, format, usage, stride_px, create.size, prime.fd);
+    VITA_LOGD("alloc %dx%d fmt=%d usage=0x%x stride=%d size=%llu fd=%d",
+              w, h, format, usage, stride_px,
+              (unsigned long long)create.size, prime.fd);
     return 0;
 }
 

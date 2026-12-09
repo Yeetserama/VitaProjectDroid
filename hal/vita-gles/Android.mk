@@ -30,8 +30,8 @@ LOCAL_C_INCLUDES := $(VITA_HAL_COMMON_INCLUDES) $(LOCAL_PATH) \
 LOCAL_CFLAGS := -std=gnu99 -Wall -Wextra -Wno-unused-parameter \
     -DVITA_GL_ANDROID -DVITA_GL_NO_X11_DLOPEN -fvisibility=hidden
 LOCAL_ARM_NEON := true
-LOCAL_SHARED_LIBRARIES := GLESv2_vita log
-LOCAL_LDLIBS := -lm
+LOCAL_SHARED_LIBRARIES := GLESv2_vita
+LOCAL_LDLIBS := -llog -lm
 LOCAL_LDFLAGS := -Wl,-Bsymbolic
 
 include $(BUILD_SHARED_LIBRARY)
@@ -52,8 +52,7 @@ LOCAL_C_INCLUDES := $(VITA_HAL_COMMON_INCLUDES) $(LOCAL_PATH) \
 LOCAL_CFLAGS := -std=gnu99 -Wall -Wextra -Wno-unused-parameter \
     -fvisibility=hidden
 LOCAL_ARM_NEON := true
-LOCAL_SHARED_LIBRARIES := log
-LOCAL_LDLIBS := -lm
+LOCAL_LDLIBS := -llog -lm
 LOCAL_LDFLAGS := -Wl,-Bsymbolic
 
 include $(BUILD_SHARED_LIBRARY)
@@ -74,8 +73,8 @@ LOCAL_C_INCLUDES := $(VITA_HAL_COMMON_INCLUDES) $(LOCAL_PATH) \
 LOCAL_CFLAGS := -std=gnu99 -Wall -Wextra -Wno-unused-parameter \
     -fvisibility=hidden
 LOCAL_ARM_NEON := true
-LOCAL_SHARED_LIBRARIES := EGL_vita GLESv2_vita log
-LOCAL_LDLIBS := -lm -ldl
+LOCAL_SHARED_LIBRARIES := EGL_vita GLESv2_vita
+LOCAL_LDLIBS := -llog -lm -ldl
 LOCAL_LDFLAGS := -Wl,-Bsymbolic
 
 include $(BUILD_SHARED_LIBRARY)

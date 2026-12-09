@@ -73,15 +73,6 @@ index 5f7b54647..83ff7c08c 100644
  	};
  
  	refclk144mhz: refclk144mhz {
-@@ -170,6 +186,8 @@ sdif1: mmc@e0c00000 {
- 			reg = <0xe0c00000 0x1000>;
- 			vita,bus-index = <1>;
- 			interrupts = <GIC_SPI 189 IRQ_TYPE_LEVEL_HIGH>;
-+			broken-cd;
-+			cap-sd-highspeed;
- 			status = "disabled";
- 		};
- 
 diff --git a/drivers/cpufreq/Kconfig.arm b/drivers/cpufreq/Kconfig.arm
 index 5f7e13e60..1f42a3dd8 100644
 --- a/drivers/cpufreq/Kconfig.arm
