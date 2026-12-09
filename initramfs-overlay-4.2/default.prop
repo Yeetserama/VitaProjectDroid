@@ -19,19 +19,19 @@ service.adb.tcp.port=5555
 wifi.interface=mlan0
 wlan.driver.status=ok
 
-# The SDK image only ships the emulator EGL/GLES drivers. Reporting
-# "emulator without GPU emulation" makes libEGL load the bundled software
-# renderer (/system/lib/egl/libGLES_android.so, libpixelflinger + libETC1),
-# which is GLES1-only and enough for SurfaceFlinger 4.2's GLES11RenderEngine
-# and Launcher2.
+# Graphics stages:
+#   1/2  stock software GLES1 (libGLES_android.so: libpixelflinger + libETC1).
+#        This is the reliable default: SurfaceFlinger 4.2's GLES11RenderEngine
+#        and Launcher2 only need GLES1.  Stage 2 adds gralloc.vita and
+#        hwcomposer.vita underneath the same software renderer.
+#   3    LinuxOnVita SGX543MP4+ EGL/GLES2 stack.  Build the initramfs with
+#        GLES_MODE=sgx: that sets ro.kernel.qemu.gles=1 so the Android EGL
+#        loader parses /system/lib/egl/egl.cfg instead of forcing "android".
 #
-# The psp2sgx DRM driver (CONFIG_DRM_PSP2SGX) is now built into the kernel
-# and a /soc/gpu node is in the DTB.  Once a Mesa gallium psp2sgx driver plus
-# gralloc/hwcomposer are ported to bionic, clear these two properties so
-# libEGL loads the hardware driver instead of the software renderer:
-#   ro.kernel.qemu=0   (or remove)
-#   ro.kernel.qemu.gles=1  (or remove)
-# Until then, keep them set so the software renderer path is used.
+# The kernel side is the real LinuxOnVita stack: vita-drm drives the panel and
+# the 64 MiB CDRAM scanout pool, and exposes the SGX543 3D UAPI.
+#   ro.kernel.qemu=1
+#   ro.kernel.qemu.gles=0
 ro.kernel.qemu=1
 ro.kernel.qemu.gles=0
 
@@ -45,16 +45,12 @@ ro.sf.lcd_density=240
 # it, 1 would hide it).
 qemu.hw.mainkeys=0
 
-# ART heap sizing. The SDK image has no dalvik.vm.heap* properties, so ART
-# falls back to its built-in 4m start / 16m maximum, which is far too small
-# for system_server, let alone an app. These are the usual values for a
+# Dalvik heap sizing. The SDK image has no dalvik.vm.heap* properties, so
+# Dalvik falls back to its built-in 4m start / 16m maximum, which is far too
+# small for system_server, let alone an app. These are the usual values for a
 # 512 MB device: 96 MB is the per-app growth limit, 192 MB the large-heap cap.
 dalvik.vm.heapstartsize=8m
 dalvik.vm.heapgrowthlimit=96m
 dalvik.vm.heapsize=192m
 
-dalvik.vm.dex2oat-Xms=64m
-dalvik.vm.dex2oat-Xmx=512m
-dalvik.vm.image-dex2oat-Xms=64m
-dalvik.vm.image-dex2oat-Xmx=64m
 ro.dalvik.vm.native.bridge=0

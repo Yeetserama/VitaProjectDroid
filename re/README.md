@@ -1,7 +1,7 @@
 # Reverse-engineering workspace
 
-This directory holds the Vita GPU/audio research. The plan is in
-[`../docs/reverse-engineering.md`](../docs/reverse-engineering.md).
+This directory holds the Vita GPU/audio research. Background is in
+[`../docs/legacy/reverse-engineering.md`](../docs/legacy/reverse-engineering.md).
 
 ## Layout
 

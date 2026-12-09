@@ -1,61 +1,34 @@
 #!/usr/bin/env bash
-# Assemble the Android initramfs for the Vita.
+# Assemble the Android 4.2.2 initramfs for the PlayStation Vita.
 #
 # Inputs:
-#   prebuilt/ramdisk.img        stock Android ramdisk (gzip cpio)
-#   prebuilt/busybox-armv7l     static ARM busybox used by /init.vita
-#   initramfs-overlay/          Vita-specific init, fstab, input files (5.1)
-#   initramfs-overlay-4.2/      Vita-specific init, fstab, input files (4.2 / 4.2.2)
-#   vendor/vita-linux/          glibc wpa_supplicant + firmware
+#   prebuilt/ramdisk-4.2.img   stock Android 4.2.2 SDK ramdisk (gzip cpio)
+#   prebuilt/busybox-armv7l    static ARM busybox used by /init.vita
+#   initramfs-overlay-4.2/     Vita-specific init, fstab, input files
+#   vendor/vita-linux/         glibc wpa_supplicant + firmware
 #
 # Output:
 #   A raw newc cpio archive with uid/gid 0 for every entry.  The kernel build
 #   embeds it directly (CONFIG_INITRAMFS_SOURCE=...cpio).
 #
 # Usage:
-#   scripts/build-initramfs.sh [OUTPUT.cpio] [STAGING_DIR] [ANDROID_VERSION]
-#   ANDROID_VERSION: 5.1, 4.2 or 4.2.2 (default 5.1)
+#   scripts/build-initramfs.sh [OUTPUT.cpio] [STAGING_DIR]
+#   GLES_MODE=sgx scripts/build-initramfs.sh   # stage 3: enable egl.cfg
 
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-OUT=${1:-"$ROOT/build/initramfs.cpio"}
-STAGE=${2:-"$ROOT/build/initramfs-root"}
-ANDROID_VERSION=${3:-"5.1"}
+OUT=${1:-"$ROOT/build/initramfs.cpio-4.2.2"}
+STAGE=${2:-"$ROOT/build/initramfs-root-4.2.2"}
 
-echo "build-initramfs.sh: ANDROID_VERSION=$ANDROID_VERSION"
+echo "build-initramfs.sh: Android 4.2.2 (API 17)"
 echo "build-initramfs.sh: OUT=$OUT"
 echo "build-initramfs.sh: STAGE=$STAGE"
 
-case "$ANDROID_VERSION" in
-    5.1)
-        RAMDISK="$ROOT/prebuilt/ramdisk.img"
-        RAMDISK_SHA256="293F60C1DC08ADFCDFBF2FE4C37F73AB4B75C5A84A9CC25F15001878630715DD"
-        OVERLAY="$ROOT/initramfs-overlay"
-        ;;
-    4.2)
-        RAMDISK="$ROOT/prebuilt/ramdisk-4.2.img"
-        # armeabi-v7a/ramdisk.img from armeabi-v7a-17_r06.zip
-        RAMDISK_SHA256="083839999806D2B04E94B422B7154A5E92B53D1564EB981D81FFF216EDA623F3"
-        OVERLAY="$ROOT/initramfs-overlay-4.2"
-        ;;
-    4.2.2)
-        RAMDISK="$ROOT/prebuilt/ramdisk-4.2.img"
-        # 4.2.2 is a point release of API 17; same SDK ramdisk as 4.2
-        RAMDISK_SHA256="083839999806D2B04E94B422B7154A5E92B53D1564EB981D81FFF216EDA623F3"
-        OVERLAY="$ROOT/initramfs-overlay-4.2"
-        ;;
-    2.2)
-        RAMDISK="$ROOT/prebuilt/ramdisk-2.2.img"
-        RAMDISK_SHA256=""  # Will be set after downloading
-        OVERLAY="$ROOT/initramfs-overlay-2.2"
-        ;;
-    *)
-        echo "build-initramfs: unknown Android version: $ANDROID_VERSION" >&2
-        exit 1
-        ;;
-esac
-
+RAMDISK="$ROOT/prebuilt/ramdisk-4.2.img"
+# armeabi-v7a/ramdisk.img from armeabi-v7a-17_r06.zip
+RAMDISK_SHA256="083839999806D2B04E94B422B7154A5E92B53D1564EB981D81FFF216EDA623F3"
+OVERLAY="$ROOT/initramfs-overlay-4.2"
 BUSYBOX="$ROOT/prebuilt/busybox-armv7l"
 BUSYBOX_SHA256="CD04052B8B6885F75F50B2A280BFCBF849D8710C8E61D369C533ACF307EDA064"
 VENDOR="$ROOT/vendor/vita-linux"
@@ -82,18 +55,15 @@ check_sha256() {
 }
 
 command -v python3 >/dev/null 2>&1 || die "python3 is required"
-[ -f "$RAMDISK" ] || die "missing $RAMDISK (download Android ${ANDROID_VERSION} SDK image first)"
+[ -f "$RAMDISK" ] || die "missing $RAMDISK (run scripts/download-android-4.2.sh first)"
 [ -f "$BUSYBOX" ] || die "missing $BUSYBOX"
 [ -d "$OVERLAY" ] || die "missing $OVERLAY"
 [ -d "$VENDOR" ] || die "missing $VENDOR"
 
-# Only check SHA256 if known (5.1 has a pinned hash)
-if [ -n "$RAMDISK_SHA256" ]; then
-    check_sha256 "$RAMDISK" "$RAMDISK_SHA256"
-fi
+check_sha256 "$RAMDISK" "$RAMDISK_SHA256"
 check_sha256 "$BUSYBOX" "$BUSYBOX_SHA256"
 
-echo "==> unpacking Android ${ANDROID_VERSION} ramdisk"
+echo "==> unpacking Android 4.2.2 ramdisk"
 rm -rf "$STAGE"
 mkdir -p "$STAGE"
 python3 "$ROOT/scripts/unpack_cpio.py" "$RAMDISK" "$STAGE"
@@ -111,12 +81,38 @@ rm -f \
 [ -x "$STAGE/init" ] || die "Android init missing from ramdisk"
 [ -x "$STAGE/sbin/adbd" ] || die "adbd missing from ramdisk"
 
-echo "==> adding Vita overlay for Android ${ANDROID_VERSION}"
+echo "==> adding Vita overlay for Android 4.2.2"
 cp -a "$OVERLAY/." "$STAGE/"
+
+# Stage 3 (SGX GLES2) selects libEGL_vita through /system/lib/egl/egl.cfg.
+# Android 4.2.2's loader ignores egl.cfg and forces the software renderer
+# while ro.kernel.qemu.gles=0, so flip that property for the SGX build.
+#
+# vita.gles.mode tells gralloc.vita which byte order the renderer leaves in
+# the scanout buffers.  It has to be a static property: every process reads it
+# before its first allocation, and stage 3's SGX render targets are ARGB8888.
+GLES_MODE=${GLES_MODE:-sw}
+case "$GLES_MODE" in
+    sw)
+        ;;
+    sgx)
+        echo "==> GLES mode: sgx (egl.cfg tag 'vita')"
+        sed -i 's/^ro\.kernel\.qemu\.gles=0$/ro.kernel.qemu.gles=1/' \
+            "$STAGE/default.prop"
+        grep -q '^ro\.kernel\.qemu\.gles=1$' "$STAGE/default.prop" || \
+            die "could not enable ro.kernel.qemu.gles in default.prop"
+        printf '\n# Stage 3: SGX543 renders ARGB8888 into CDRAM dumb buffers.\nvita.gles.mode=sgx\n' \
+            >> "$STAGE/default.prop"
+        ;;
+    *)
+        die "GLES_MODE must be 'sw' or 'sgx'"
+        ;;
+esac
 
 # A Git checkout on Windows does not preserve execute bits.  Restore them here
 # so the checks below do not fail on an otherwise correct tree.
-chmod 0755 "$STAGE/init.vita" "$STAGE/vita-log.sh" "$STAGE/vita-net.sh" "$STAGE/vita-ui.sh" "$STAGE/vita-dhcp.sh" 2>/dev/null || true
+chmod 0755 "$STAGE/init.vita" "$STAGE/vita-log.sh" "$STAGE/vita-net.sh" \
+    "$STAGE/vita-ui.sh" "$STAGE/vita-dhcp.sh" 2>/dev/null || true
 
 echo "==> installing busybox"
 mkdir -p "$STAGE/sbin" "$STAGE/bin"
@@ -151,6 +147,9 @@ REQUIRED_FILES="
     $STAGE/ueventd.vita.rc
     $STAGE/default.prop
     $STAGE/vita-log.sh
+    $STAGE/vita-ui.sh
+    $STAGE/vita-dhcp.sh
+    $STAGE/wpa_supplicant.conf
     $STAGE/bin/sh
     $STAGE/sbin/busybox
     $STAGE/sbin/adbd
@@ -164,51 +163,15 @@ REQUIRED_FILES="
     $STAGE/lib/firmware/mrvl/sd8787_uapsta.bin
     $STAGE/lib/firmware/regulatory.db
 "
-case "$ANDROID_VERSION" in
-    5.1)
-        REQUIRED_FILES="$REQUIRED_FILES
-    $STAGE/sbin/healthd
-    $STAGE/sepolicy
-    $STAGE/property_contexts
-"
-        ;;
-    *)
-        # Android 4.2 predates healthd (4.4) and SELinux (4.3); its SDK
-        # ramdisk ships none of those files.
-        ;;
-esac
-case "$ANDROID_VERSION" in
-    4.2)
-        REQUIRED_FILES="$REQUIRED_FILES
-    $STAGE/vita-dhcp.sh
-    $STAGE/wpa_supplicant.conf
-"
-        ;;
-    4.2.2)
-        REQUIRED_FILES="$REQUIRED_FILES
-    $STAGE/vita-dhcp.sh
-    $STAGE/wpa_supplicant.conf
-"
-        ;;
-esac
 for path in $REQUIRED_FILES; do
     # Use -L as well: bin/sh is an absolute symlink to /sbin/busybox, and -e
     # on the build host would follow it into the host's own root filesystem.
     [ -e "$path" ] || [ -L "$path" ] || die "missing required initramfs file: ${path#"$STAGE"/}"
 done
 
-[ -x "$STAGE/init.vita" ] || die "init.vita is not executable"
-[ -x "$STAGE/vita-log.sh" ] || die "vita-log.sh is not executable"
-[ -x "$STAGE/vita-net.sh" ] || die "vita-net.sh is not executable"
-[ -x "$STAGE/vita-ui.sh" ] || die "vita-ui.sh is not executable"
-case "$ANDROID_VERSION" in
-    4.2)
-        [ -x "$STAGE/vita-dhcp.sh" ] || die "vita-dhcp.sh is not executable"
-        ;;
-    4.2.2)
-        [ -x "$STAGE/vita-dhcp.sh" ] || die "vita-dhcp.sh is not executable"
-        ;;
-esac
+for script in init.vita vita-log.sh vita-net.sh vita-ui.sh vita-dhcp.sh; do
+    [ -x "$STAGE/$script" ] || die "$script is not executable"
+done
 [ -x "$STAGE/vita-linux/usr/sbin/wpa_supplicant" ] || die "wpa_supplicant is not executable"
 
 echo "==> packing newc cpio"

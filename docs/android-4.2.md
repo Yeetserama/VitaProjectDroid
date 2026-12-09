@@ -1,4 +1,4 @@
-# Android 4.2.2 (Jelly Bean, API 17) on PS Vita
+﻿# Android 4.2.2 (Jelly Bean, API 17) on PS Vita
 
 ## Status: Experimental
 
@@ -16,7 +16,7 @@ changes for API 17.
 | **SELinux** | permissive/enforcing | permissive (default in 4.2) |
 | **System image** | `android-22` SDK | `android-17` SDK |
 | **Ramdisk** | 5.1 ramdisk | 4.2 ramdisk |
-| **ART/Dalvik** | ART only | Dalvik + ART (optional) |
+| **ART/Dalvik** | ART only | Dalvik only (ART arrived in 4.4) |
 
 ## Kernel Requirements
 
@@ -53,33 +53,42 @@ The kernel config fragment is `kernel/config/vita-android-4.2.fragment`.
 ### Build Commands
 
 ```bash
-# Build Android 4.2 boot package
-ANDROID_VERSION=4.2 scripts/build.sh
+# Build the Android 4.2.2 boot package (kernel + initramfs)
+scripts/build.sh
 
 # Or with a custom kernel tree
-KERNEL_SRC=/path/to/linux_vita ANDROID_VERSION=4.2 scripts/build.sh
+KERNEL_SRC=/path/to/linux_vita scripts/build.sh
+
+# Stage 3: enable the vendor EGL tag in the initramfs
+GLES_MODE=sgx scripts/build.sh
 ```
 
 ### Artifacts
 
 The build produces version-suffixed artifacts in `build/out/`:
-- `zImage-4.2`
-- `vita.dtb-4.2` (permissive SELinux)
-- `vita-selinux-disabled.dtb-4.2` (fallback)
-- `vita1000.dtb-4.2` (unpatched reference)
-- `initramfs.cpio-4.2`
-- `SHA256SUMS-4.2`
-- `build-info.txt-4.2`
-- `system-4.2.img` (CI artifact copy of `prebuilt/system-4.2.img`)
-- `userdata-4.2.img` (CI artifact copy of `prebuilt/userdata-4.2.img`)
+- `zImage-4.2.2`
+- `vita.dtb-4.2.2` (permissive SELinux)
+- `vita-selinux-disabled.dtb-4.2.2` (fallback)
+- `vita1000.dtb-4.2.2` (unpatched reference)
+- `initramfs.cpio-4.2.2`
+- `SHA256SUMS-4.2.2`
+- `build-info.txt-4.2.2`
+
+The CI artifact `android-4.2.2-boot` also contains copies of
+`prebuilt/system-4.2.img` and `prebuilt/userdata-4.2.img`.
+
+The graphics HALs and vendor GL libraries are built separately with
+`scripts/build-hals.sh` and installed offline with
+`scripts/install-system-hals.sh`; they are not part of the boot package. See
+[gpu-integration.md](gpu-integration.md).
 
 ## Installation on Vita
 
 1. Copy kernel artifacts to `ux0:/linux/`:
    ```
-   zImage-4.2 -> ux0:/linux/zImage
-   vita.dtb-4.2 -> ux0:/linux/vita.dtb
-   vita-selinux-disabled.dtb-4.2 -> ux0:/linux/vita-selinux-disabled.dtb
+   zImage-4.2.2 -> ux0:/linux/zImage
+   vita.dtb-4.2.2 -> ux0:/linux/vita.dtb
+   vita-selinux-disabled.dtb-4.2.2 -> ux0:/linux/vita-selinux-disabled.dtb
    ```
 
 2. Copy Android images to `ur0:/android/`:
@@ -113,11 +122,16 @@ The build produces version-suffixed artifacts in `build/out/`:
 
 ## Known Issues
 
-1. **Dalvik vs ART**: Android 4.2 uses Dalvik by default. ART is available but experimental.
-   The SDK image may need `dalvik.vm.dex2oat-*` properties tuned.
+1. **Dalvik only**: API 17 has no ART runtime. The heap properties in
+   `default.prop` are sized for a 512 MB Dalvik device; there is no
+   `dex2oat` step to tune.
 
-2. **Graphics**: Same software renderer fallback as 5.1 (`ro.kernel.qemu=1`,
-   `ro.kernel.qemu.gles=0`). GLES 2.0 apps will not work.
+2. **Graphics**: three opt-in stages are wired. Stage 1 keeps the stock
+   software GLES1 renderer and the DRM fbdev path. Stage 2 adds
+   `gralloc.vita` + `hwcomposer.vita` (DRM dumb buffers and page flip) under
+   the same software renderer. Stage 3 adds the LinuxOnVita SGX543 EGL/GLES2
+   stack. The default image remains stage 1 until stage 2/3 are validated on
+   hardware. See [docs/gpu-integration.md](gpu-integration.md).
 
 3. **SELinux**: Android 4.2 SELinux policy is older. The permissive DTB should work.
 
@@ -152,46 +166,41 @@ starts the framework manually.
 androidonvita/
 ├── kernel/
 │   ├── config/
-│   │   ├── vita-android.fragment      # 5.1 config
-│   │   └── vita-android-4.2.fragment  # 4.2 config
-│   ├── ashmem/                        # Shared (both versions)
-│   ├── logger/                        # 4.2 only (backported)
-│   └── lowmemorykiller/               # 4.2 only (backported)
-├── initramfs-overlay/                 # 5.1 initramfs overlay
-├── initramfs-overlay-4.2/             # 4.2 initramfs overlay
+│   │   └── vita-android-4.2.fragment  # 4.2.2 kernel config
+│   ├── ashmem/
+│   ├── logger/                        # backported 4.19 staging driver
+│   └── lowmemorykiller/               # backported 4.19 staging driver
+├── initramfs-overlay-4.2/             # Android 4.2.2 initramfs overlay
+├── hal/
+│   ├── common/                        # gralloc handle ABI
+│   ├── gralloc.vita/                  # DRM dumb-buffer gralloc
+│   ├── hwcomposer.vita/               # HWC 1.1 page-flip HAL
+│   ├── vita-gles/                     # Android EGL/GLES vendor libraries
+│   └── include/                       # AOSP 4.2.2 + DRM UAPI headers
+├── third_party/linuxonvita/           # pinned LinuxOnVita v1.8.0 stack
 ├── prebuilt/
-│   ├── ramdisk.img                    # 5.1 ramdisk
 │   ├── ramdisk-4.2.img                # 4.2 ramdisk (downloaded)
 │   ├── system-4.2.img                 # 4.2 system image (downloaded)
-│   ├── userdata-4.2.img               # fresh 512 MiB /data (created)
+│   ├── userdata-4.2.img               # fresh /data image (created)
 │   └── busybox-armv7l
 ├── scripts/
-│   ├── build.sh                       # Main build (supports VERSION)
-│   ├── build-initramfs.sh             # Initramfs build (supports VERSION)
-│   ├── apply-kernel.sh                # Kernel build (supports VERSION)
-│   ├── patch-kernel-tree.py           # Kernel tree patching
-│   └── download-android-4.2.sh        # Download 4.2 SDK images
+│   ├── build.sh                       # kernel + initramfs build
+│   ├── build-hals.sh                  # ndk-build for the Vita HALs/GL libs
+│   ├── build-initramfs.sh             # initramfs assembly (GLES_MODE=sgx)
+│   ├── install-system-hals.sh         # offline debugfs stage 1/2/3 install
+│   ├── apply-kernel.sh                # kernel build
+│   ├── patch-kernel-tree.py           # kernel tree patching
+│   └── download-android-4.2.sh        # download 4.2 SDK images
 └── docs/
-    ├── android-version.md             # Version comparison
-    └── android-4.2.md                 # This file
+    ├── android-4.2.md                 # this file
+    └── gpu-integration.md             # LinuxOnVita DRM/SGX integration
 ```
 
 ## Branch Strategy
 
-Each Android version is maintained on a separate Git branch:
-- `main` or `feat/ui-software-renderer` - Android 5.1.1 (primary)
-- `android-4.2.2` - Android 4.2.2 (this branch)
-- `android-gingerbread` - Android 2.3.7 Gingerbread
-
-`android-4.2` is kept as the pre-fix 4.2 base; all new 4.2 work happens on
-`android-4.2.2`.
-
-Switch between versions:
-```bash
-git checkout android-4.2.2      # Work on 4.2.2
-git checkout android-gingerbread # Work on Gingerbread
-git checkout main               # Work on 5.1
-```
+The 4.2.2 port is developed on `android-4.2.2` and the GPU integration work on
+`gpu/linuxonvita-sgx`. Older Android versions (5.1, 2.2) are not part of this
+tree's build scripts or CI; `scripts/build.sh` always targets Android 4.2.2.
 
 ## References
 

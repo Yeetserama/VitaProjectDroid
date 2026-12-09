@@ -58,9 +58,21 @@ For the GPU: `0x34` -> hardware IRQ 52 -> **SPI 20**.
 
 ## Device tree
 
-`scripts/apply-kernel.sh` adds the following to `/soc/gpu` for Android
-4.2/4.2.2 (both `vita.dtb` and `vita-selinux-disabled.dtb`):
+LinuxOnVita's `0005-vita-drm-display-driver.patch` adds the GPU node to the
+Vita DTS, so `scripts/apply-kernel.sh` does not inject one:
 
 ```
-interrupts = <0 20 4>;   /* GIC_SPI 20, level high */
+gpu: gpu@e8400000 {
+    compatible = "vita,sgx543", "img,sgx543";
+    reg = <0xe8400000 0x20000>,
+          <0xed800000 0x1000>;
+    reg-names = "sgx", "regbus";
+    interrupts = <GIC_SPI 20 IRQ_TYPE_LEVEL_HIGH>;
+    status = "okay";
+};
 ```
+
+The register block, `regbus` mapping, and SPI 20 interrupt match the
+`SceGpuEs4` findings above. `display0` and `display1` reference the node with
+`vita,gpu = <&gpu>`. The older hand-written overlay is kept only as history in
+[`../../docs/legacy/vita-gpu-dts-overlay.dtsi`](../../docs/legacy/vita-gpu-dts-overlay.dtsi).

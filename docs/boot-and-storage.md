@@ -1,4 +1,4 @@
-# Boot, kernel, and storage plan
+﻿# Boot, kernel, and storage plan
 
 This document describes the design that the scripts and the initramfs overlay
 actually implement. It is not a generic Android-on-ARM guide.
@@ -18,7 +18,7 @@ VitaOS + Enso
               -> Linux 6.12 + embedded initramfs
                  -> rdinit=/init.vita (busybox stage 1)
                     -> mounts ur0, sets up loop devices, zram
-                    -> exec /init (Android 5.1.1 init)
+                    -> exec /init (Android 4.2.2 init)
 ```
 
 This is not a bootloader unlock and it does not erase VitaOS. Rebooting the
@@ -87,20 +87,24 @@ needed. For the capacity budget and risks, see
 
 The kernel is the pinned `incognitojam/linux_vita` 6.12 tree plus:
 
+- `third_party/linuxonvita/patches/kernel/0001`-`0005` - LinuxOnVita's SD2Vita,
+  button, cpufreq, and `vita-drm` patches. `0005` adds the IFTU/DSI display
+  driver, the PTLA 2D engine, and the SGX543 3D UAPI. Patches `0002`/`0003`
+  need `git apply --recount`.
 - `kernel/ashmem/` - ashmem backported from Linux 4.19 and adapted to 6.12
   (`shrinker_alloc`/`shrinker_register`, `vfs_iter_read`, `shmem_file_setup`).
 - `scripts/patch-kernel-tree.py` - wires ashmem into
   `drivers/misc/Kconfig` and `drivers/misc/Makefile`, selects the 32-bit binder
   ABI in `drivers/android/Makefile`, and adds the Vita DTBs to
   `arch/arm/boot/dts/Makefile`.
-- `kernel/config/vita-android.fragment` - merged over
+- `kernel/config/vita-android-4.2.fragment` - merged over
   `arch/arm/configs/vita_defconfig` with `merge_config.sh`.
 
 The fragment covers:
 
 - binder (binder/hwbinder/vndbinder), ashmem, dma-buf, sync file, sw_sync;
 - cgroups with the legacy v1 memory controller (`CONFIG_MEMCG_V1=y`), which
-  Android 5.1 init expects;
+  Android 4.2.2 init expects;
 - ext4, exFAT, vfat, FUSE, tmpfs xattrs/ACLs, devtmpfs;
 - loop devices, zram with lz4, zsmalloc;
 - SELinux with `selinux` in `CONFIG_LSM`, permissive boot parameters;
@@ -113,7 +117,7 @@ is no `insmod` escape hatch.
 
 ### 3.1 ashmem
 
-Linux 6.12 no longer contains `drivers/staging/android/ashmem.c`. Android 5.1
+Linux 6.12 no longer contains `drivers/staging/android/ashmem.c`. Android 4.2.2
 still expects `/dev/ashmem`. The project keeps a 4.19-derived driver under
 `kernel/ashmem/` and copies it into the kernel tree at build time. This is the
 first compile risk in CI; the APIs used were checked against 6.12 but the driver
@@ -129,7 +133,7 @@ Binder itself is in mainline, but it has two ABIs: 32-bit (protocol 7) and
 64-bit (protocol 8). Linux 6.12 no longer exposes a Kconfig option for the
 32-bit one. On a 32-bit ARM kernel without `BINDER_IPC_32BIT`, the driver
 advertises protocol 8 and uses 64-bit `binder_uintptr_t`/`binder_size_t`, while
-Android 5.1's 32-bit `libbinder` requires protocol 7 and 32-bit fields.
+Android 4.2.2's 32-bit `libbinder` requires protocol 7 and 32-bit fields.
 `servicemanager` then exits with `binder: driver version differs from user
 space`, which is fatal because it is a critical service.
 
@@ -144,10 +148,9 @@ SurfaceFlinger uses fences even with a CPU composer, so `SYNC_FILE` and
 
 ### 3.3 SELinux
 
-The prebuilt Android 5.1.1 `sepolicy` header uses policy version **26**
-(magic `0xf97cff8c`, `"SE Linux"`). Linux 6.12 supports SELinux policy versions
-15-33, so the format is compatible. Loading the policy on the Vita is still
-unverified.
+The prebuilt Android 4.2.2 `sepolicy` uses an older policy format. Linux 6.12
+supports policy versions 15-33, so the format should be compatible. Loading the
+policy on the Vita is still unverified.
 
 Boot parameters:
 
@@ -165,14 +168,20 @@ fallback. Do not make SELinux enforcing before the port works.
 The kernel embeds a single raw newc cpio built by
 `scripts/build-initramfs.sh`:
 
-1. Unpack `prebuilt/ramdisk.img` (stock Android 5.1.1 ARM ramdisk).
+1. Unpack `prebuilt/ramdisk-4.2.img` (stock Android 4.2.2 ARM ramdisk).
 2. Remove goldfish/ranchu files.
-3. Add `initramfs-overlay/`: `/init.vita`, `/init.vita.rc`, `/fstab.vita`,
+3. Add `initramfs-overlay-4.2/`: `/init.vita`, `/init.vita.rc`, `/fstab.vita`,
    `/ueventd.vita.rc`, `/default.prop`, `/vita-log.sh`, `/vita-net.sh`,
    `/vita-ui.sh`, and the input keylayout/IDC files.
 4. Add static ARM busybox as `/sbin/busybox` and `/bin/sh`.
 5. Add the glibc Wi-Fi userspace and firmware from `vendor/vita-linux/` under
    `/vita-linux/` and `/lib/firmware/`.
+
+When `build-initramfs.sh` runs with `GLES_MODE=sgx`, it also sets
+`ro.kernel.qemu.gles=1` and appends `vita.gles.mode=sgx` to `default.prop`.
+That is what lets the Android 4.2.2 EGL loader read `egl.cfg` and select the
+`vita` tag for stage 3. Stage 1/2 builds leave both properties at their stock
+software values.
 
 Every cpio entry is written with uid/gid 0. The kernel is configured with
 `CONFIG_INITRAMFS_SOURCE="vita-initramfs.cpio"`; because the name ends in
@@ -258,41 +267,38 @@ support in the Vita kernel config.
 
 ## 5. Display path
 
-The display is initialized by the bare-metal loader and exposed as a
-`simple-framebuffer` child of `/chosen`:
+Two display drivers are involved:
 
-```
-framebuffer@20000000 {
-    compatible = "simple-framebuffer";
-    reg = <0x20000000 (960*544*4)>;
-    width = <960>;
-    height = <544>;
-    stride = <(960*4)>;
-    format = "a8b8g8r8";
-};
-```
+1. The bare-metal loader initializes a simple framebuffer at
+   `0x20000000` (`simple-framebuffer` under `/chosen`), so the kernel can show
+   early boot and panic output.
+2. The LinuxOnVita `vita-drm` patch (`0005-vita-drm-display-driver.patch`) adds
+   the real KMS driver. It binds the IFTU/DSI display controller, removes the
+   conflicting simple framebuffer, and exposes the display through DRM.
 
-Linux 6.12's `drivers/of/platform.c` explicitly creates a platform device from
-`of_get_compatible_child(of_chosen, "simple-framebuffer")`, so the node works
-without a separate display driver.
+The Vita DTS reserves 64 MiB of CDRAM for scanout (`cdram_scanout` at
+`0x20400000`). DRM dumb buffers used by Android's gralloc come from this pool,
+and the SGX543 can render into them directly because the driver maps the same
+physical allocation into the GPU address space. `vita-drm` enables fbdev
+emulation on top of KMS, so Android's stock framebuffer HAL still has a
+`/dev/fb0`; `ueventd` exposes it as `/dev/graphics/fb0` and `init.vita.rc`
+fixes the permissions.
 
-`ueventd` maps the kernel `graphics` class to `/dev/graphics/fb0`, not
-`/dev/fb0`. `init.vita.rc` fixes the permissions. This is a single buffer with
-no page flip, no vsync, and no DRM/KMS. The prebuilt image has only
-`gralloc.default`/`gralloc.goldfish`/`gralloc.ranchu` and no `hwcomposer.*`;
-there is no guest-side software GLES 2.0 library.
+This branch supports three graphics configurations:
 
-The display work is therefore:
+- **Stage 1 (default):** the stock software GLES1 renderer writes to the DRM
+  fbdev buffer. No page flip, but it is the recovery baseline.
+- **Stage 2:** `gralloc.vita` allocates DRM dumb buffers and
+  `hwcomposer.vita` page-flips them. The same software renderer is used.
+- **Stage 3:** the LinuxOnVita SGX543 EGL/GLES2 stack renders directly into
+  the gralloc dumb buffer; `hwcomposer.vita` page-flips it. This is the 3D
+  path.
 
-1. a `hwcomposer.vita` (or an fbdev presenter) that copies the client target
-   into `/dev/graphics/fb0`;
-2. a software GLES 2.0 path (Mesa softpipe/llvmpipe, SwiftShader 2.x, or a
-   custom 2D-only composition path) before SurfaceFlinger can start.
-
-Keep `console=tty0` and `CONFIG_FRAMEBUFFER_CONSOLE` during bring-up. Once the
-UI works, move the console to `ttyS0,115200` only, or disable fbcon, so kernel
-logs do not draw over the UI.
-
+The console must not draw over the panel once Android starts. The kernel
+fragment disables `CONFIG_FRAMEBUFFER_CONSOLE`; the early console is
+`console=ttyS0,115200` plus `earlyprintk`, with `tty0` available only when
+debugging a boot failure. See [gpu-integration.md](gpu-integration.md) for the
+HAL/EGL design and the pixel-format rules.
 ## 6. Input
 
 - Touch: `vita-syscon-ts` reports MT protocol B positions in 0..1920 x 0..1080.
@@ -349,28 +355,34 @@ initramfs copies live under `/usr/...` and are symlinked into
 
 ## 9. Build and install sequence
 
-1. Run `bash scripts/build.sh` on Linux/WSL2/Docker, or download the CI
-   artifact.
-2. Back up `ux0:/linux/`.
-3. Copy `zImage` and `vita.dtb` to `ux0:/linux/`. Keep the LinuxOnVita
-   `payload.bin` and `baremetal-loader.skprx`.
-4. Copy `system.img` and `userdata.img` to `ur0:/android/`.
-5. Optionally copy `wpa_supplicant.conf` to `ur0:/android/`.
-6. Launch LinuxOnVita, press **CROSS**, and watch the framebuffer console.
-7. Connect adb, capture `dmesg`/`logcat`, and fix the first failure.
-8. Only after headless Android is stable, try `vita.ui=1` and attack the display
-   and GLES path.
+1. Run `scripts/download-android-4.2.sh` once, then `scripts/build.sh` on
+   Linux/WSL2/Docker, or download the CI artifact.
+2. For stage 2/3, build the HALs with `scripts/build-hals.sh` and install them
+   into a copy of the system image with `scripts/install-system-hals.sh`.
+   Stage 3 also needs `GLES_MODE=sgx scripts/build.sh`.
+3. Back up `ux0:/linux/`.
+4. Copy `zImage-4.2.2` and `vita.dtb-4.2.2` to `ux0:/linux/` as `zImage` and
+   `vita.dtb`. Keep the LinuxOnVita `payload.bin` and
+   `baremetal-loader.skprx`.
+5. Copy `system.img` and `userdata.img` to `ur0:/android/`.
+6. Optionally copy `wpa_supplicant.conf` to `ur0:/android/`.
+7. Launch LinuxOnVita, press **CROSS**, and watch the early console.
+8. Connect adb, capture `dmesg`/`logcat`, and fix the first failure.
+9. Only after the headless Android boot is stable, try `vita.ui=1` and test the
+   graphics stages one at a time, starting with stage 1.
 
 Keep a known-good LinuxOnVita `zImage`/`vita.dtb` pair on the card so you can
 switch back and confirm the loader still works.
 
 ## 10. Known unknowns
 
-- The kernel package has never been compiled; ashmem's 6.12 adaptation is the
-  first likely build failure.
-- The Android `sepolicy` has not been loaded on the Vita.
-- `adbd`, `netd`, and the glibc supplicant have not run on hardware.
-- The single-buffer `simple-framebuffer` may reject page-flip ioctls.
-- No software GLES 2.0 implementation exists in the SDK image.
-- `/data` is a 550 MB image; the first ART boot and dex2oat may fill it faster
-  than expected.
+- Android 4.2.2 has not been booted on hardware in this branch.
+- Stage 2 page flip and the software-layout fourcc (`ABGR8888`) are unverified.
+- Stage 3 SGX rendering, GLES2, and SurfaceFlinger composition are unverified.
+- The 64 MiB CDRAM pool is shared by scanout buffers, textures, and 3D render
+  targets; large workloads may exhaust it.
+- The Android `sepolicy` has not been loaded on the Vita in this branch.
+- `adbd`, `netd`, and the glibc supplicant have not been validated with the
+  4.2.2 image.
+- `/data` is a 512 MiB image; the first Dalvik boot and dexopt may fill it
+  faster than expected.

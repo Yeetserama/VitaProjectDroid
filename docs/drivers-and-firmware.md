@@ -8,14 +8,15 @@ You do **not** get Android drivers by extracting the Vita's firmware.
   libraries built for that kernel. Android uses a Linux kernel. The two are not
   compatible.
 - The drivers Android needs are **Linux drivers**. Most of them already exist in
-  the community Linux port. The missing ones (GPU, audio, camera, sensors,
-  Bluetooth, battery, suspend) do not exist in Sony's firmware in a form Linux
-  can use either.
+  the community Linux port. Audio, camera, sensors, Bluetooth, battery, and
+  suspend still have no Linux drivers in this tree.
+- The GPU is no longer an empty research target. LinuxOnVita v1.8.0 includes a
+  custom `vita-drm` driver and a userspace SGX543 EGL/GLES2 stack. This project
+  vendors that stack at a pinned commit and wires it into Android 4.2.2, but
+  the result is still unvalidated on hardware.
 - The only proprietary data Android needs is the **Wi-Fi firmware blob** for the
   Marvell SD8787, plus the wireless regulatory database. Those come from
   `linux-firmware`, not from Sony.
-- There is no public Linux/Android driver for the Vita's PowerVR SGX543MP4+.
-  That is a reverse-engineering project, not a file you can extract.
 
 "Firmware", "driver", and "vendor blob" are often used interchangeably online.
 They are different things:
@@ -24,7 +25,7 @@ They are different things:
 | --- | --- | --- |
 | Driver | Kernel or userspace code that talks to hardware | `sdhci-vita.c`, `mwifiex`, `vita-syscon-ts.c` |
 | Firmware | Data loaded into a device's microcontroller | `mrvl/sd8787_uapsta.bin` |
-| Vendor blob | Closed userspace library for a specific SoC | PowerVR EGL/GLES libraries (not available for Linux on Vita) |
+| Vendor blob | Closed userspace library for a specific SoC | PowerVR EGL/GLES libraries for VitaOS (not usable on Linux; LinuxOnVita has its own stack) |
 | VitaOS module | Sony kernel extension for the FreeBSD-based OS | `.skprx` modules in `os0:`/`vs0:` |
 
 ## 2. What already works in the Linux port
@@ -45,7 +46,8 @@ The `incognitojam/linux_vita` 6.12 port and LinuxOnVita patches provide:
 | RTC | `drivers/rtc/rtc-vita.c` | Works |
 | SDHCI (eMMC, SD2Vita, SDIO) | `drivers/mmc/host/sdhci-vita.c` | Works |
 | Wi-Fi | `drivers/net/wireless/marvell/mwifiex` + `pwrseq_vita_wlan` | Works |
-| Display | `simple-framebuffer` (initialized by the bare-metal loader) | Works, but no KMS/page-flip/vsync |
+| Display | `vita-drm` KMS/IFTU/DSI + fbdev emulation (LinuxOnVita patch) | Works in Linux; Android stage 1 uses fbdev, stage 2/3 use page flip |
+| GPU | `vita-drm` SGX543 UAPI + `tools/vita-gles` userspace | LinuxOnVita v1.8.0; integrated here, hardware validation pending |
 | CPU frequency | `vita-cpufreq` (LinuxOnVita patch) | Works |
 | LEDs | `gpio-leds` | Works |
 
@@ -53,7 +55,7 @@ The `incognitojam/linux_vita` 6.12 port and LinuxOnVita patches provide:
 
 | Function | Status | Consequence for Android |
 | --- | --- | --- |
-| GPU (SGX543MP4+) | No Linux driver; LinuxOnVita lists it as long-term research | No hardware GLES; software rendering only |
+| GPU (SGX543MP4+) | LinuxOnVita `vita-drm` + custom EGL/GLES2 stack, vendored here | Stage 3; experimental, not hardware-validated in this branch |
 | Audio | No codec driver; the `vita-audio` branch only enables ALSA and clock control | No sound; audio HAL must be a stub |
 | Battery/charger | No `power_supply` driver; LinuxOnVita reports battery unknown | `healthd` shows unknown; no charge status |
 | Suspend/resume | Not implemented (roadmap item) | Screen-off is just backlight off; no deep sleep |
@@ -62,7 +64,7 @@ The `incognitojam/linux_vita` 6.12 port and LinuxOnVita patches provide:
 | Motion sensors | No IIO driver | Sensor HAL stub; no gyro/accelerometer |
 | 3G modem | No driver | No telephony/data on PCH-1100 |
 | USB | `# CONFIG_USB_SUPPORT is not set` | No USB ADB or USB host; use Wi-Fi ADB |
-| Display controller | Only `simple-framebuffer`; no DRM/KMS | No page flip, no vsync, tearing possible |
+| Display controller | `vita-drm` KMS/IFTU/DSI with fbdev emulation | Page flip and DRM dumb buffers available; vsync event source still missing |
 
 This is the real gap. It is not a matter of finding the right Sony file.
 
@@ -112,7 +114,7 @@ modules in this repository.
 ## 5. If you want to reverse-engineer the Vita hardware
 
 The staged GPU/audio plan, workspace rules and go/no-go gates are in
-[`reverse-engineering.md`](reverse-engineering.md).
+[`docs/legacy/reverse-engineering.md`](legacy/reverse-engineering.md).
 
 Dumping your own console's firmware is useful for research:
 
@@ -128,11 +130,15 @@ Dumping your own console's firmware is useful for research:
 Use dumps to understand the hardware, then write a Linux driver. Do not expect
 to load a VitaOS module into Linux.
 
-### The GPU and audio are the two hard research targets
+### The GPU is no longer a greenfield research target
 
-- **GPU:** PowerVR SGX543MP4+ (Series5XT). There is no mainline driver. A Linux
-  driver would need command stream, memory management, power, and a userspace
-  EGL/GLES compiler/runtime. This is far beyond a normal port.
+- **GPU:** PowerVR SGX543MP4+ (Series5XT). LinuxOnVita v1.8.0 ships a custom
+  kernel driver (`vita-drm`) and a userspace EGL/GLES2 stack in
+  `tools/vita-gles`. The driver handles command submission, CDRAM allocation,
+  PTLA 2D, and the SGX USSE shader path; the userspace library provides EGL,
+  GLES2, and a fixed-function GL compatibility layer. This project ports that
+  stack to Android 4.2.2. What remains is validation and hardening, not writing
+  a driver from scratch. See [gpu-integration.md](gpu-integration.md).
 - **Audio:** the Vita's audio path goes through Syscon/clockgen and a codec. The
   `vita-audio` branch only turns on ALSA and clock control; there is no codec
   driver yet. A simple PCM playback driver might be feasible with register
@@ -158,12 +164,12 @@ to load a VitaOS module into Linux.
 
 | Need | Source |
 | --- | --- |
-| Vita Linux kernel + DTS | `https://github.com/incognitojam/linux_vita` (branch `vita-port-6.12.0`) |
+| Vita Linux kernel + DTS | `https://github.com/incognitojam/linux_vita` (branch `vita-port-6.12.0`), plus the pinned LinuxOnVita series under `third_party/linuxonvita/` |
 | Vita Linux distro/loader/build scripts | `https://github.com/devwithzachary/LinuxOnVita` |
 | Bare-metal Linux loader | `https://github.com/xerpi/vita-baremetal-linux-loader` |
 | Bare-metal payload loader | `https://github.com/xerpi/vita-baremetal-loader` |
 | Homebrew toolchain | `https://vitasdk.org/` |
-| Android 5.1.1 system image | Android SDK `system-images;android-22;default;armeabi-v7a` from `https://dl.google.com/android/repository/sys-img/android/` |
+| Android 4.2.2 system image | Android SDK `system-images;android-17;default;armeabi-v7a`, downloaded and verified by `scripts/download-android-4.2.sh` |
 | Android source (optional, later) | `https://android.googlesource.com/platform/manifest` |
 | Wi-Fi firmware + regulatory DB | `https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git` |
 | Hardware notes | `https://wiki.henkaku.xyz/` |

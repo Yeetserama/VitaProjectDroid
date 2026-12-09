@@ -1,6 +1,6 @@
 # vita-linux: glibc Wi-Fi userspace for Android
 
-Android 5.1's SD8787 Wi-Fi support needs a `wpa_supplicant` that speaks
+Android's SD8787 Wi-Fi support needs a `wpa_supplicant` that speaks
 `nl80211`. The prebuilt SDK system image does not ship one (the emulator used
 `qemud`/`eth0`). Rather than cross-compiling a second supplicant against
 bionic, we reuse the glibc build that already works on the Vita in LinuxOnVita

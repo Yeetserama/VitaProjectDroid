@@ -17,10 +17,10 @@ no cache image:
 
 | Image | Size | Mode | Purpose |
 | --- | --- | --- | --- |
-| `system.img` | 750 MB | ro loop | Android 5.1.1 system, framework, SystemUI, launcher |
-| `userdata.img` | 550 MB | rw loop | settings, app data, ART cache |
-| `/cache` | 64 MB tmpfs | RAM | dex2oat / scratch, recreated every boot |
-| **ur0 total** | **~1.3 GB** | | leaves **~1.2 GB** on a 2.5 GB partition |
+| `system.img` | ~550 MB | ro loop | Android 4.2.2 system, framework, SystemUI, launcher |
+| `userdata.img` | 512 MB | rw loop | settings, app data, Dalvik cache |
+| `/cache` | 64 MB tmpfs | RAM | dexopt / scratch, recreated every boot |
+| **ur0 total** | **~1.1 GB** | | leaves **~1.4 GB** on a 2.5 GB partition |
 
 Do not fill ur0. Keep at least **300-500 MB free** for VitaOS and exFAT metadata.
 The images are sparse files on the host, but when copied to exFAT they occupy
@@ -119,8 +119,8 @@ Keep ZRAM. It lives in RAM and does not consume ur0.
 
 ## Fallbacks
 
-1. **Android 4.4.4** - smaller system image and Dalvik instead of ART; lighter
-   on 512 MB RAM.
+1. **Android 4.4.4** - still Dalvik-first and can be smaller than 4.2.2, but it
+   is a separate port; this branch does not support it.
 2. **Shrink the images** - remove unused system apps and resize `system.img`;
    reduce `userdata.img` to 384 MB. Verify ext4 features remain 6.12-compatible.
 3. **tmpfs `/data`** - ephemeral but avoids ur0 writes; costs RAM and is only a

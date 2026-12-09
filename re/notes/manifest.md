@@ -4,7 +4,7 @@ Record one row per captured file. Do not commit the module or ELF itself.
 
 Firmware: 3.65 (HENkaku/Enso), PCH-1000.
 Capture method: FAGDec on console, output ELF.
-Steps: [`docs/dumping-vita-modules.md`](../../docs/dumping-vita-modules.md).
+Steps: [`docs/dumping-vita-modules.md`](../../docs/legacy/dumping-vita-modules.md).
 
 | File | VitaOS path | Module | Bytes | SHA-256 | Magic | Notes |
 | --- | --- | --- | ---: | --- | --- | --- |

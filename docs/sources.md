@@ -4,7 +4,7 @@
 
 | Project | What it is |
 | --- | --- |
-| https://github.com/devwithzachary/LinuxOnVita | Linux 6.12 distribution, bare-metal loader integration, build scripts, VPK installer |
+| [LinuxOnVita](https://github.com/devwithzachary/LinuxOnVita) | Linux 6.12 distribution, `vita-drm` KMS/PTLA/SGX543 driver, `tools/vita-gles` EGL/GLES2 stack, bare-metal loader integration, VPK installer. This tree pins commit `56a3074` (v1.8.0 line). |
 | https://github.com/incognitojam/linux_vita | Vita kernel port, branch `vita-port-6.12.0`; DTS, drivers, defconfig |
 | https://github.com/xerpi/linux_vita | Original Vita kernel port (older branches; useful history) |
 | https://github.com/xerpi/vita-baremetal-linux-loader | Payload that loads `zImage` + DTB and jumps to Linux |
@@ -19,7 +19,7 @@
 | Project | What it is |
 | --- | --- |
 | https://source.android.com/ | AOSP documentation |
-| https://dl.google.com/android/repository/sys-img/android/ | Prebuilt Android SDK system images; use `android-22/default/armeabi-v7a` |
+| https://dl.google.com/android/repository/sys-img/android/ | Prebuilt Android SDK system images; use `android-17/default/armeabi-v7a` |
 | https://developer.android.com/tools/sdkmanager | SDK Manager command-line tool for downloading the system image |
 | https://android.googlesource.com/platform/manifest | AOSP manifest, if a custom image is built later |
 | https://source.android.com/docs/setup/start/requirements | Build requirements (note: current page targets modern AOSP; 5.1 needs older hosts) |
@@ -58,8 +58,12 @@ and JNI, but they do not provide an Android OS or a Linux GPU driver.
   each repository and the latest LinuxOnVita release notes.
 - LinuxOnVita currently targets 3.60/3.65 Enso consoles. Check its README for
   the current compatibility list before buying hardware or downgrading.
-- The first boot uses the prebuilt SDK image, not AOSP source. AOSP 5.1.1 is
-  old; many links in modern AOSP docs no longer apply. Use the tag's own build
-  documentation and old device trees only if a custom image becomes necessary.
+- The first boot uses the prebuilt 4.2.2 SDK image, not AOSP source. AOSP 4.2.2
+  is very old; many links in modern AOSP docs no longer apply. Use the tag's
+  own build documentation and old device trees only if a custom image becomes
+  necessary.
+- LinuxOnVita's GPU stack is actively developed. The pin in
+  `third_party/linuxonvita/` is intentional; re-vendor it deliberately and
+  re-check the local Android deltas listed in `hal/vita-gles/README.md`.
 - Do not download proprietary firmware or "ROM packs" from file hosts. Use
   `linux-firmware` and your own console dumps.

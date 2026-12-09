@@ -1,0 +1,192 @@
+diff --git a/arch/arm/boot/dts/vita.dtsi b/arch/arm/boot/dts/vita.dtsi
+index 5f7b54647..8b3d3f68e 100644
+--- a/arch/arm/boot/dts/vita.dtsi
++++ b/arch/arm/boot/dts/vita.dtsi
+@@ -170,6 +170,8 @@ sdif1: mmc@e0c00000 {
+ 			reg = <0xe0c00000 0x1000>;
+ 			vita,bus-index = <1>;
+ 			interrupts = <GIC_SPI 189 IRQ_TYPE_LEVEL_HIGH>;
++			broken-cd;
++			cap-sd-highspeed;
+ 			status = "disabled";
+ 		};
+ 
+diff --git a/drivers/mfd/vita-syscon.c b/drivers/mfd/vita-syscon.c
+index d616ccdd5..c434234ef 100644
+--- a/drivers/mfd/vita-syscon.c
++++ b/drivers/mfd/vita-syscon.c
+@@ -26,6 +26,12 @@ void __weak sdhci_vita_trigger_rescan(int bus_index)
+ 	pr_warn_once("vita-syscon: sdhci_vita_trigger_rescan not available\n");
+ }
+ 
++/* From sdhci-vita.c - safely quiesce all SDIF controllers before reboot */
++void __weak sdhci_vita_quiesce_all(void)
++{
++	pr_warn_once("vita-syscon: sdhci_vita_quiesce_all not available\n");
++}
++
+ /*
+  * WiFi (SD8787 "Robin") power control via Ernie syscon commands.
+  *
+@@ -541,6 +547,14 @@ static int vita_syscon_reboot_notify(struct notifier_block *nb,
+ 	    action != SYS_HALT)
+ 		return NOTIFY_DONE;
+ 
++	/*
++	 * Gracefully quiesce all SDIF controllers before cutting peripheral
++	 * power. This ensures in-flight MMC commands and clocks are halted
++	 * so cards are not subjected to sudden power loss mid-transaction.
++	 */
++	sdhci_vita_quiesce_all();
++	mdelay(15);
++
+ 	/*
+ 	 * Power off peripherals so VitaOS (on reboot) or Ernie (on poweroff)
+ 	 * finds controllers in a clean state.  Without this, the Sony memory
+@@ -689,11 +703,24 @@ static int vita_syscon_probe(struct spi_device *spi)
+ 	}
+ 
+ 	syscon->reboot_nb.notifier_call = vita_syscon_reboot_notify;
+-	syscon->reboot_nb.priority = 255;
++	syscon->reboot_nb.priority = 0;
+ 	ret = register_reboot_notifier(&syscon->reboot_nb);
+ 	if (ret)
+ 		dev_warn(&spi->dev, "failed to register reboot notifier: %d\n", ret);
+ 
++	/*
++	 * Power on Game Card slot (cmd 0x888) so SD2Vita adapters receive
++	 * 3.3V VCC. VitaOS powers this on demand; Linux powers it at boot.
++	 */
++	ret = vita_syscon_short_command_write(syscon, 0x888, 1, 2);
++	if (ret < 0)
++		dev_warn(&spi->dev, "failed to power on game card slot: %d\n", ret);
++	else
++		dev_info(&spi->dev, "Game Card slot power enabled (cmd 0x888)\n");
++
++	/*
++	 * Allow power rail and card internal microcontroller to settle,
++	 * then fully re-initialize SDIF1 host and trigger MMC card rescan.
++	 */
++	msleep(20);
++	sdhci_vita_reinit_host(1);
++	sdhci_vita_trigger_rescan(1);
++
+ 	return devm_mfd_add_devices(syscon->dev, PLATFORM_DEVID_NONE,
+ 				    vita_syscon_devs, ARRAY_SIZE(vita_syscon_devs),
+ 				    NULL, 0, NULL);
+diff --git a/drivers/mmc/host/sdhci-vita.c b/drivers/mmc/host/sdhci-vita.c
+index 467779c09..dcad53713 100644
+--- a/drivers/mmc/host/sdhci-vita.c
++++ b/drivers/mmc/host/sdhci-vita.c
+@@ -30,9 +30,10 @@
+  */
+ static struct sdhci_host *vita_sdif_hosts[4];
+ 
+-/* Exported to vita-syscon for WiFi power sequencing */
++/* Exported to vita-syscon for WiFi power sequencing and safe reboot */
+ void sdhci_vita_reinit_host(int bus_index);
+ void sdhci_vita_trigger_rescan(int bus_index);
++void sdhci_vita_quiesce_all(void);
+ 
+ #define PERVASIVE_GATE_BASE	0xE3102000
+ #define PERVASIVE_RESET_BASE	0xE3101000
+@@ -87,6 +88,27 @@ static void sdhci_vita_pervasive_init(struct device *dev, u32 bus_index)
+ 	val = readl(gate_reg);
+ 	val |= 1;
+ 	writel(val, gate_reg);	/* enable clock */
++
++	/*
++	 * Set pervasive I/O pad voltage in 0xE3100124:
++	 *   bit N = 1 -> SDIF N uses 1.8V
++	 *   bit N = 0 -> SDIF N uses 3.3V
++	 * Bus 0 (eMMC) and Bus 2 (WLAN) use 1.8V.
++	 * Bus 1 (Game card / SD2Vita) and Bus 3 (microSD / 3G) use 3.3V.
++	 */
++	{
++		void __iomem *misc_base = ioremap(PERVASIVE_MISC_BASE, 0x400);
++		if (misc_base) {
++			val = readl(misc_base + 0x124);
++			if (bus_index == 0 || bus_index == 2)
++				val |= BIT(bus_index);
++			else
++				val &= ~BIT(bus_index);
++			writel(val, misc_base + 0x124);
++			mb();
++			iounmap(misc_base);
++		}
++	}
+ }
+ 
+ /**
+@@ -211,10 +233,10 @@ void sdhci_vita_reinit_host(int bus_index)
+ 	misc_base = ioremap(PERVASIVE_MISC_BASE, 0x400);
+ 	if (misc_base) {
+ 		val = readl(misc_base + 0x124);
+-		if (bus_index == 2) {
+-			/* Set bit 2 = 1 for 1.8V */
+-			val |= BIT(2);
+-			writel(val, misc_base + 0x124);
+-			mb();
+-		}
++		if (bus_index == 0 || bus_index == 2)
++			val |= BIT(bus_index);
++		else
++			val &= ~BIT(bus_index);
++		writel(val, misc_base + 0x124);
++		mb();
+ 		iounmap(misc_base);
+ 	}
+@@ -376,6 +398,31 @@ void sdhci_vita_trigger_rescan(int bus_index)
+ }
+ EXPORT_SYMBOL_GPL(sdhci_vita_trigger_rescan);
+ 
++/**
++ * sdhci_vita_quiesce_all - gracefully quiesce all SDIF hosts before reboot or poweroff
++ *
++ * Disables interrupts, clears pending status, and disables card clocks for all
++ * registered SDIF controllers so connected cards (eMMC, SD2Vita, WLAN) are not
++ * subjected to sudden power cuts or bus transitions mid-transaction.
++ */
++void sdhci_vita_quiesce_all(void)
++{
++	int i;
++
++	for (i = 0; i < 4; i++) {
++		struct sdhci_host *host = vita_sdif_hosts[i];
++
++		if (!host || !host->ioaddr)
++			continue;
++
++		sdhci_writel(host, 0, SDHCI_INT_ENABLE);
++		sdhci_writel(host, 0, SDHCI_SIGNAL_ENABLE);
++		sdhci_writel(host, 0xFFFFFFFF, SDHCI_INT_STATUS);
++		sdhci_writew(host, 0, SDHCI_CLOCK_CONTROL);
++	}
++}
++EXPORT_SYMBOL_GPL(sdhci_vita_quiesce_all);
++
+ static unsigned int sdhci_vita_get_max_clock(struct sdhci_host *host)
+ {
+ 	return 48000000;
+@@ -570,6 +617,14 @@ static void sdhci_vita_remove(struct platform_device *pdev)
+ 	}
+ }
+ 
++static void sdhci_vita_shutdown(struct platform_device *pdev)
++{
++	struct sdhci_host *host = platform_get_drvdata(pdev);
++
++	if (host)
++		sdhci_suspend_host(host);
++}
++
+ static const struct of_device_id sdhci_vita_of_match[] = {
+ 	{ .compatible = "vita,sdhci" },
+ 	{}
+@@ -584,6 +639,7 @@ static struct platform_driver sdhci_vita_driver = {
+ 	},
+ 	.probe = sdhci_vita_probe,
+ 	.remove_new = sdhci_vita_remove,
++	.shutdown = sdhci_vita_shutdown,
+ };
+ module_platform_driver(sdhci_vita_driver);

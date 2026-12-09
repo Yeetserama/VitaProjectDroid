@@ -192,18 +192,25 @@ CONFIG_IKCONFIG_PROC=y
 CONFIG_LOCALVERSION="-vita-android-4.2"
 
 # ---------------------------------------------------------------------------
-# GPU Research: Vita SGX543MP4+ Read-Only Probe (G2 gate)
-# Disabled: psp2sgx now owns the GPU.  The old late_initcall would power the
-# GPU back off after psp2sgx had bound.
-# ---------------------------------------------------------------------------
-# CONFIG_VITA_GPU_PROBE is not set
-
-# ---------------------------------------------------------------------------
-# GPU: psp2sgx DRM driver for the PowerVR SGX543MP4+ (G4)
-# Driver reworked for kernel 6.12 APIs.  The DTB /soc/gpu node is added by
-# scripts/apply-kernel.sh.  Note: the driver probe needs the correct GPU IRQ
-# in the DTB; until that is reverse-engineered, probe will fail with
-# -EPROBE_DEFER but the driver compiles and loads.
+# GPU / display: LinuxOnVita vita-drm + SGX543MP4+
+#
+# patches/kernel/0005-vita-drm-display-driver.patch adds:
+#   drivers/gpu/drm/vita/            IFTU/DSI atomic KMS + PTLA 2D
+#   include/uapi/drm/vita_drm.h      PTLA + SGX543 3D submit UAPI
+#   DTS reserved-memory              64 MiB CDRAM scanout/pixmap pool
+#   DTS display0/gpu nodes           enabled for vita1000
+#
+# The same driver is hardware-verified in LinuxOnVita (Alpine/X11/GBM).
+# Here it is built into the Android 6.12 kernel.  fbdev emulation gives
+# Android 4.2's framebuffer path a /dev/graphics/fb0 backed by CDRAM.
 # ---------------------------------------------------------------------------
 CONFIG_DRM=y
-CONFIG_DRM_PSP2SGX=y
+CONFIG_DRM_VITA=y
+CONFIG_DRM_FBDEV_EMULATION=y
+CONFIG_FB=y
+# Keep printk off the panel; SurfaceFlinger owns the display after boot.
+# CONFIG_FRAMEBUFFER_CONSOLE is not set
+
+# The old psp2sgx research driver is not part of this project.
+# CONFIG_DRM_PSP2SGX is not set
+# CONFIG_VITA_GPU_PROBE is not set

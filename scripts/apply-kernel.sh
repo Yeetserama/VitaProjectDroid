@@ -1,23 +1,34 @@
 #!/usr/bin/env bash
-# Add the Android bits to a LinuxOnVita 6.12 tree and build zImage + DTB.
+# Build the Android 4.2.2 kernel for the PlayStation Vita (PCH-1000).
+#
+# The kernel is incognitojam/linux_vita (branch vita-port-6.12.0) plus:
+#   - LinuxOnVita's kernel patch series (vita-drm display, SGX543 PTLA 2D and
+#     the 3D submit UAPI, SD2Vita, buttons, cpufreq),
+#   - the Android 4.2 drivers backported by this project (ashmem, logger,
+#     lowmemorykiller),
+#   - the 32-bit binder ABI, and
+#   - kernel/config/vita-android-4.2.fragment.
 #
 # Usage:
-#   scripts/apply-kernel.sh [KERNEL_SRC] [INITRAMFS.cpio] [OUTPUT_DIR] [ANDROID_VERSION]
+#   scripts/apply-kernel.sh [KERNEL_SRC] [INITRAMFS.cpio] [OUTPUT_DIR]
 #
 # Environment:
 #   CROSS_COMPILE   default arm-linux-gnueabihf-
 #   JOBS            default nproc
-#   ANDROID_VERSION 5.1 or 4.2 or 4.2.2 (default 5.1)
+#   VITA_PATCHES    set to 0 to skip the LinuxOnVita patch series
 
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 KERNEL_SRC=${1:-"$ROOT/build/linux_vita"}
-INITRAMFS=${2:-"$ROOT/build/initramfs.cpio"}
+INITRAMFS=${2:-"$ROOT/build/initramfs.cpio-4.2.2"}
 OUT=${3:-"$ROOT/build/out"}
-ANDROID_VERSION=${4:-"5.1"}
+VITA_PATCHES=${VITA_PATCHES:-1}
+PATCH_DIR="$ROOT/third_party/linuxonvita/patches/kernel"
+KERNEL_REF="a33b819fd7174f60b1d5bcb613de565b3f046687"
+VERSION_SUFFIX="-4.2.2"
 
-echo "apply-kernel.sh: ANDROID_VERSION=$ANDROID_VERSION"
+echo "apply-kernel.sh: Android 4.2.2 (API 17)"
 echo "apply-kernel.sh: KERNEL_SRC=$KERNEL_SRC"
 echo "apply-kernel.sh: INITRAMFS=$INITRAMFS"
 echo "apply-kernel.sh: OUT=$OUT"
@@ -26,36 +37,9 @@ CROSS_COMPILE=${CROSS_COMPILE:-arm-linux-gnueabihf-}
 JOBS=${JOBS:-$(nproc 2>/dev/null || echo 4)}
 ARCH=arm
 
-case "$ANDROID_VERSION" in
-    5.1)
-        BOOTARGS="earlyprintk keep_bootcon console=tty0 console=ttyS0,115200 androidboot.hardware=vita androidboot.selinux=permissive androidboot.console=tty0 androidboot.serialno=PCH1000 rdinit=/init.vita"
-        FRAGMENT="$ROOT/kernel/config/vita-android.fragment"
-        LOCALVERSION="-vita-android"
-        ;;
-    4.2)
-        # Keep printk off the framebuffer: fbcon draws over SurfaceFlinger and
-        # there is no VT switch back to the UI.  init.vita.rc also unbinds
-        # vtcon1 when the framework starts, but booting without console=tty0
-        # and keep_bootcon avoids the boot console replay entirely.
-        BOOTARGS="earlyprintk console=ttyS0,115200 androidboot.hardware=vita androidboot.selinux=permissive androidboot.console=ttyS0 androidboot.serialno=PCH1000 rdinit=/init.vita"
-        FRAGMENT="$ROOT/kernel/config/vita-android-4.2.fragment"
-        LOCALVERSION="-vita-android-4.2"
-        ;;
-    4.2.2)
-        BOOTARGS="earlyprintk console=ttyS0,115200 androidboot.hardware=vita androidboot.selinux=permissive androidboot.console=ttyS0 androidboot.serialno=PCH1000 rdinit=/init.vita"
-        FRAGMENT="$ROOT/kernel/config/vita-android-4.2.fragment"
-        LOCALVERSION="-vita-android-4.2"
-        ;;
-    2.2)
-        BOOTARGS="earlyprintk keep_bootcon console=tty0 console=ttyS0,115200 androidboot.hardware=vita androidboot.console=tty0 androidboot.serialno=PCH1000 rdinit=/init.vita"
-        FRAGMENT="$ROOT/kernel/config/vita-android-2.2.fragment"
-        LOCALVERSION="-vita-android-2.2"
-        ;;
-    *)
-        echo "apply-kernel: unknown Android version: $ANDROID_VERSION" >&2
-        exit 1
-        ;;
-esac
+BOOTARGS="earlyprintk console=ttyS0,115200 androidboot.hardware=vita androidboot.selinux=permissive androidboot.console=ttyS0 androidboot.serialno=PCH1000 rdinit=/init.vita"
+FRAGMENT="$ROOT/kernel/config/vita-android-4.2.fragment"
+LOCALVERSION="-vita-android-4.2"
 
 die() {
     echo "apply-kernel: $*" >&2
@@ -83,33 +67,51 @@ require_absent() {
     fi
 }
 
+apply_patch() {
+    local patch=$1
+    echo "==> applying $(basename "$patch")"
+    if git -C "$KERNEL_SRC" rev-parse --git-dir >/dev/null 2>&1; then
+        git -C "$KERNEL_SRC" apply --check "$patch" \
+            || die "patch does not apply: $(basename "$patch")"
+        git -C "$KERNEL_SRC" apply "$patch"
+    else
+        patch -p1 -d "$KERNEL_SRC" --batch --forward < "$patch" \
+            || die "patch does not apply: $(basename "$patch")"
+    fi
+}
+
 [ -d "$KERNEL_SRC" ] || die "kernel tree not found: $KERNEL_SRC"
 [ -f "$KERNEL_SRC/Makefile" ] || die "$KERNEL_SRC is not a kernel tree"
 [ -f "$INITRAMFS" ] || die "initramfs not found: $INITRAMFS (run build-initramfs.sh first)"
 command -v "${CROSS_COMPILE}gcc" >/dev/null 2>&1 || die "cross compiler ${CROSS_COMPILE}gcc not found"
+command -v fdtput >/dev/null 2>&1 || die "fdtput not found (install device-tree-compiler)"
+command -v fdtget >/dev/null 2>&1 || die "fdtget not found (install device-tree-compiler)"
 
 mkdir -p "$OUT"
 
-echo "==> copying ashmem driver"
-rm -rf "$KERNEL_SRC/drivers/misc/ashmem"
-cp -a "$ROOT/kernel/ashmem" "$KERNEL_SRC/drivers/misc/ashmem"
+if [ "$VITA_PATCHES" = "1" ]; then
+    if [ -f "$KERNEL_SRC/drivers/gpu/drm/vita/vita_drm.c" ]; then
+        echo "==> LinuxOnVita patch series already present"
+    else
+        [ -d "$PATCH_DIR" ] || die "LinuxOnVita patch directory missing: $PATCH_DIR"
+        for patch in "$PATCH_DIR"/*.patch; do
+            [ -f "$patch" ] || die "no LinuxOnVita patches in $PATCH_DIR"
+            apply_patch "$patch"
+        done
+        [ -f "$KERNEL_SRC/drivers/gpu/drm/vita/vita_drm.c" ] \
+            || die "vita-drm was not created by the LinuxOnVita patch series"
+        [ -f "$KERNEL_SRC/include/uapi/drm/vita_drm.h" ] \
+            || die "vita_drm UAPI header was not created"
+    fi
+else
+    echo "==> VITA_PATCHES=0: assuming the LinuxOnVita series is already applied"
+fi
 
-echo "==> copying logger driver"
-rm -rf "$KERNEL_SRC/drivers/misc/logger"
-cp -a "$ROOT/kernel/logger" "$KERNEL_SRC/drivers/misc/logger"
-
-echo "==> copying lowmemorykiller driver"
-rm -rf "$KERNEL_SRC/drivers/misc/lowmemorykiller"
-cp -a "$ROOT/kernel/lowmemorykiller" "$KERNEL_SRC/drivers/misc/lowmemorykiller"
-
-echo "==> copying psp2sgx GPU driver"
-mkdir -p "$KERNEL_SRC/drivers/gpu/drm"
-rm -rf "$KERNEL_SRC/drivers/gpu/drm/psp2sgx"
-cp -a "$ROOT/kernel/drivers/gpu/drm/psp2sgx" "$KERNEL_SRC/drivers/gpu/drm/psp2sgx"
-
-echo "==> copying psp2sgx UAPI header"
-mkdir -p "$KERNEL_SRC/include/uapi/drm"
-cp -a "$ROOT/kernel/include/uapi/drm/psp2sgx_drm.h" "$KERNEL_SRC/include/uapi/drm/psp2sgx_drm.h"
+echo "==> copying Android 4.2 drivers"
+for driver in ashmem logger lowmemorykiller; do
+    rm -rf "$KERNEL_SRC/drivers/misc/$driver"
+    cp -a "$ROOT/kernel/$driver" "$KERNEL_SRC/drivers/misc/$driver"
+done
 
 echo "==> wiring Android drivers and Vita DTBs into the tree"
 python3 "$ROOT/scripts/patch-kernel-tree.py" "$KERNEL_SRC"
@@ -129,7 +131,6 @@ cp "$INITRAMFS" "$KERNEL_SRC/vita-initramfs.cpio"
     -m -O "$KERNEL_SRC" \
     "$KERNEL_SRC/.config" "$FRAGMENT"
 
-# Update LOCALVERSION to match the Android version
 "$KERNEL_SRC/scripts/config" --file "$KERNEL_SRC/.config" \
     --set-str LOCALVERSION "$LOCALVERSION"
 
@@ -151,10 +152,10 @@ make -C "$KERNEL_SRC" ARCH="$ARCH" CROSS_COMPILE="$CROSS_COMPILE" olddefconfig
 make -C "$KERNEL_SRC" ARCH="$ARCH" CROSS_COMPILE="$CROSS_COMPILE" olddefconfig
 
 echo "==> checking required kernel configuration"
-# Base symbols required for both versions
 for sym in \
     CONFIG_ASHMEM \
     CONFIG_ANDROID_BINDER_IPC \
+    CONFIG_ANDROID_LOW_MEMORY_KILLER \
     CONFIG_BLK_DEV_LOOP \
     CONFIG_CGROUPS \
     CONFIG_MEMCG \
@@ -163,13 +164,18 @@ for sym in \
     CONFIG_DEBUG_FS \
     CONFIG_DEVTMPFS \
     CONFIG_DMA_SHARED_BUFFER \
+    CONFIG_DRM \
+    CONFIG_DRM_FBDEV_EMULATION \
+    CONFIG_DRM_VITA \
     CONFIG_EXFAT_FS \
     CONFIG_EXT4_FS \
     CONFIG_EXT4_FS_SECURITY \
+    CONFIG_FB \
     CONFIG_FUSE_FS \
     CONFIG_INPUT_EVDEV \
     CONFIG_INPUT_MISC \
     CONFIG_INPUT_UINPUT \
+    CONFIG_LOG \
     CONFIG_MWIFIEX \
     CONFIG_MWIFIEX_SDIO \
     CONFIG_SECURITY_SELINUX \
@@ -182,21 +188,13 @@ for sym in \
     require_symbol "$sym"
 done
 
-# Version-specific symbols
-case "$ANDROID_VERSION" in
-    4.2)
-        for sym in CONFIG_LOG CONFIG_ANDROID_LOW_MEMORY_KILLER CONFIG_DRM CONFIG_DRM_PSP2SGX; do
-            require_symbol "$sym"
-        done
-        ;;
-    5.1)
-        # 5.1 uses userspace logd and lmkd
-        ;;
-esac
+# SurfaceFlinger owns the panel.  fbcon would draw printk over it and there is
+# no VT switch back to the UI.
+require_absent CONFIG_FRAMEBUFFER_CONSOLE
 
 # btmrvl_sdio shares the SD8787 firmware with mwifiex.  If it binds, its
 # probe blocks for ~100 s waiting for a BT image, then fails and resets the
-# card, taking Wi-Fi down every ~2 minutes.  v0.1 has no Bluetooth stack.
+# card, taking Wi-Fi down every ~2 minutes.
 for sym in CONFIG_BT_MRVL CONFIG_BT_MRVL_SDIO; do
     require_absent "$sym"
 done
@@ -222,74 +220,37 @@ DTB="$KERNEL_SRC/arch/arm/boot/dts/vita1000.dtb"
 [ -f "$ZIMAGE" ] || die "build did not produce $ZIMAGE"
 [ -f "$DTB" ] || die "build did not produce $DTB"
 
+echo "==> checking the LinuxOnVita display/GPU device tree"
+[ "$(fdtget -t s "$DTB" /soc/gpu compatible)" = "vita,sgx543" ] \
+    || die "vita-drm GPU node missing from $DTB"
+[ "$(fdtget -t s "$DTB" /soc/display@e5020000 compatible)" = "vita,iftu-display" ] \
+    || die "vita-drm display node missing from $DTB"
+[ "$(fdtget -t s "$DTB" /soc/display@e5020000 status)" = "okay" ] \
+    || die "vita-drm display node is not enabled in $DTB"
+
 echo "==> collecting artifacts"
-VERSION_SUFFIX=""
-case "$ANDROID_VERSION" in
-    4.2) VERSION_SUFFIX="-4.2" ;;
-    4.2.2) VERSION_SUFFIX="-4.2.2" ;;
-    2.2) VERSION_SUFFIX="-2.2" ;;
-    5.1) VERSION_SUFFIX="" ;;
-    *) echo "apply-kernel: unknown Android version: $ANDROID_VERSION" >&2; exit 1 ;;
-esac
-
-echo "ANDROID_VERSION=$ANDROID_VERSION, VERSION_SUFFIX=$VERSION_SUFFIX"
-
 cp "$ZIMAGE" "$OUT/zImage${VERSION_SUFFIX}"
 cp "$DTB" "$OUT/vita1000.dtb${VERSION_SUFFIX}"
 cp "$DTB" "$OUT/vita.dtb${VERSION_SUFFIX}"
 cp "$INITRAMFS" "$OUT/initramfs.cpio${VERSION_SUFFIX}"
 
-command -v fdtput >/dev/null 2>&1 || die "fdtput not found (install device-tree-compiler)"
 fdtput -t s "$OUT/vita.dtb${VERSION_SUFFIX}" /chosen bootargs "$BOOTARGS"
 
-# Android 2.2 has no SELinux, so no need for selinux-disabled DTB
-if [ "$ANDROID_VERSION" != "2.2" ]; then
-    cp "$OUT/vita.dtb${VERSION_SUFFIX}" "$OUT/vita-selinux-disabled.dtb${VERSION_SUFFIX}"
-    fdtput -t s "$OUT/vita-selinux-disabled.dtb${VERSION_SUFFIX}" /chosen bootargs \
-        "${BOOTARGS/androidboot.selinux=permissive/androidboot.selinux=disabled}"
-fi
-
-# GPU DTB node for the psp2sgx driver (G4 - CONFIG_DRM_PSP2SGX).
-# The SGX register block is at PA 0xe8400000, size 0x20000.
-#
-# IRQ: SceGpuEs4 initialises its device context at 0x810151a4 and stores
-# the VitaOS interrupt code 0x34 at +0x24 (movs r3, #0x34 / str r3, [r4, #0x24]
-# at 0x8100d218).  The same field is passed to sceKernelRegisterIntrHandler
-# at 0x8100d2bc.  VitaOS intr code = GIC hardware IRQ ID, GIC_SPI = code - 32,
-# so the GPU is GIC_SPI 20 (0x34 - 0x20).
-#
-# -t is mandatory: without it dtc's fdtput formats every value with sscanf
-# "%d" and silently writes zeros for strings and 0x... literals.
-if [ "$ANDROID_VERSION" = "4.2" ] || [ "$ANDROID_VERSION" = "4.2.2" ]; then
-    gpu_props() {
-        local dtb=$1
-        fdtput -p -t s "$dtb" /soc/gpu compatible "sony,vita-gpu"
-        fdtput -p -t x "$dtb" /soc/gpu reg 0xe8400000 0x20000
-        fdtput -p -t x "$dtb" /soc/gpu interrupts 0 0x14 0x4
-        fdtput -p -t s "$dtb" /soc/gpu status "okay"
-        # Fail the build if the node did not land intact.
-        [ "$(fdtget -t s "$dtb" /soc/gpu compatible)" = "sony,vita-gpu" ] \
-            || die "GPU compatible missing in $dtb"
-        [ "$(fdtget -t x "$dtb" /soc/gpu reg)" = "e8400000 20000" ] \
-            || die "GPU reg wrong in $dtb"
-        [ "$(fdtget -t x "$dtb" /soc/gpu interrupts)" = "0 14 4" ] \
-            || die "GPU interrupts wrong in $dtb"
-    }
-    gpu_props "$OUT/vita.dtb${VERSION_SUFFIX}"
-    if [ "$ANDROID_VERSION" != "2.2" ]; then
-        gpu_props "$OUT/vita-selinux-disabled.dtb${VERSION_SUFFIX}"
-    fi
-fi
-
-# Note: the /soc/gpu device tree node is added above for Android 4.2 / 4.2.2.
+cp "$OUT/vita.dtb${VERSION_SUFFIX}" "$OUT/vita-selinux-disabled.dtb${VERSION_SUFFIX}"
+fdtput -t s "$OUT/vita-selinux-disabled.dtb${VERSION_SUFFIX}" /chosen bootargs \
+    "${BOOTARGS/androidboot.selinux=permissive/androidboot.selinux=disabled}"
 
 {
+    echo "android version: 4.2.2 (API 17)"
     echo "kernel: incognitojam/linux_vita vita-port-6.12.0"
-    echo "kernel commit: a33b819fd7174f60b1d5bcb613de565b3f046687"
+    echo "kernel commit: $KERNEL_REF"
+    echo "gpu/display: LinuxOnVita vita-drm + SGX543 patch series"
+    echo "gpu uapi: third_party/linuxonvita/include/uapi/drm/vita_drm.h"
     echo "built: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
     echo "toolchain: $("${CROSS_COMPILE}gcc" --version | head -n 1)"
-    echo "android version: $ANDROID_VERSION"
     echo "binder ABI: 32-bit (protocol 7)"
+    echo "logger: kernel CONFIG_LOG (4.2 userspace)"
+    echo "lowmemorykiller: kernel CONFIG_ANDROID_LOW_MEMORY_KILLER"
     echo "wifi: v6 (disable_scan_offload=1, adb listener check, main-lookup rule repair, carrier-gated dhcpcd, watchdog)"
     echo "wifi ps: disabled (CONFIG_CFG80211_DEFAULT_PS is not set)"
     echo "bt: Marvell SD8787 SDIO transport disabled (shares firmware with mwifiex)"
@@ -298,23 +259,20 @@ fi
     echo
     echo "bootargs (vita.dtb):"
     echo "$BOOTARGS"
-    if [ "$ANDROID_VERSION" != "2.2" ]; then
-        echo
-        echo "bootargs (vita-selinux-disabled.dtb):"
-        echo "${BOOTARGS/androidboot.selinux=permissive/androidboot.selinux=disabled}"
-    fi
+    echo
+    echo "bootargs (vita-selinux-disabled.dtb):"
+    echo "${BOOTARGS/androidboot.selinux=permissive/androidboot.selinux=disabled}"
 } > "$OUT/build-info.txt${VERSION_SUFFIX}"
 
 (
     cd "$OUT"
-    if [ "$ANDROID_VERSION" = "2.2" ]; then
-        sha256sum zImage${VERSION_SUFFIX} vita.dtb${VERSION_SUFFIX} vita1000.dtb${VERSION_SUFFIX} initramfs.cpio${VERSION_SUFFIX} > SHA256SUMS${VERSION_SUFFIX}
-    else
-        sha256sum zImage${VERSION_SUFFIX} vita.dtb${VERSION_SUFFIX} vita1000.dtb${VERSION_SUFFIX} vita-selinux-disabled.dtb${VERSION_SUFFIX} initramfs.cpio${VERSION_SUFFIX} > SHA256SUMS${VERSION_SUFFIX}
-    fi
+    sha256sum zImage${VERSION_SUFFIX} vita.dtb${VERSION_SUFFIX} vita1000.dtb${VERSION_SUFFIX} \
+        vita-selinux-disabled.dtb${VERSION_SUFFIX} initramfs.cpio${VERSION_SUFFIX} \
+        > SHA256SUMS${VERSION_SUFFIX}
 )
 
 echo
 echo "artifacts in $OUT:"
-ls -lh "$OUT"/zImage${VERSION_SUFFIX} "$OUT"/vita*.dtb${VERSION_SUFFIX} "$OUT"/initramfs.cpio${VERSION_SUFFIX} "$OUT"/SHA256SUMS${VERSION_SUFFIX}
+ls -lh "$OUT"/zImage${VERSION_SUFFIX} "$OUT"/vita*.dtb${VERSION_SUFFIX} \
+    "$OUT"/initramfs.cpio${VERSION_SUFFIX} "$OUT"/SHA256SUMS${VERSION_SUFFIX}
 cat "$OUT/SHA256SUMS${VERSION_SUFFIX}"
