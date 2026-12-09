@@ -162,8 +162,8 @@ jobs:
           bash scripts/install-system-hals.sh --stage 2 build/system-stage2.img
           bash scripts/install-system-hals.sh --stage 3 build/out/hals build/system-stage3.img
           bash scripts/install-system-hals.sh --stage 1 build/system-stage3.img
-          debugfs -R "stat /system/lib/egl/egl.cfg" build/system-stage3.img 2>/dev/null | grep -q 'Inode:'
-          if debugfs -R "stat /system/lib/hw/gralloc.vita.so" build/system-stage3.img 2>/dev/null | grep -q 'Inode:'; then
+          debugfs -R "stat /lib/egl/egl.cfg" build/system-stage3.img 2>/dev/null | grep -q 'Inode:'
+          if debugfs -R "stat /lib/hw/gralloc.vita.so" build/system-stage3.img 2>/dev/null | grep -q 'Inode:'; then
             echo "stage 1 still has gralloc.vita.so" >&2
             exit 1
           fi

@@ -10,7 +10,8 @@
 #   2  gralloc.vita + hwcomposer.vita, stock software GLES1 (DRM page flip).
 #   3  stage 2 plus the LinuxOnVita SGX543 EGL/GLES2 stack.  The initramfs
 #      must be built with GLES_MODE=sgx so ro.kernel.qemu.gles=1 makes the
-#      Android EGL loader read /system/lib/egl/egl.cfg.
+#      Android EGL loader read lib/egl/egl.cfg inside the image (mounted at
+#      /system/lib/egl/egl.cfg on the device).
 #
 # Usage:
 #   scripts/install-system-hals.sh --stage 2 /path/to/system.img
@@ -82,6 +83,10 @@ HALS=${HALS:-"$ROOT/build/out/hals"}
 [ -f "$IMAGE" ] || die "system image not found: $IMAGE"
 command -v debugfs >/dev/null 2>&1 || die "debugfs is required (install e2fsprogs)"
 
+# The system image contains the contents of /system, not a /system directory
+# of its own.  All paths below are therefore relative to the image root: the
+# device's /system/lib/hw/... is /lib/hw/... inside this image.
+
 WORK="$ROOT/build/system-hals-stage"
 rm -rf "$WORK"
 mkdir -p "$WORK"
@@ -131,20 +136,20 @@ stage_file() {
         || debugfs_fail "could not set mode on $dst"
 }
 
-ensure_dir /system/lib/egl
-ensure_dir /system/lib/hw
+ensure_dir /lib/egl
+ensure_dir /lib/hw
 
 # Remove everything first so switching from stage 3 back to stage 1 really
 # restores the stock EGL driver.
 for path in \
-    /system/lib/hw/gralloc.vita.so \
-    /system/lib/hw/hwcomposer.vita.so \
-    /system/lib/libEGL_vita.so \
-    /system/lib/libGLESv2_vita.so \
-    /system/lib/libGLESv1_CM_vita.so \
-    /system/lib/egl/libEGL_vita.so \
-    /system/lib/egl/libGLESv2_vita.so \
-    /system/lib/egl/libGLESv1_CM_vita.so; do
+    /lib/hw/gralloc.vita.so \
+    /lib/hw/hwcomposer.vita.so \
+    /lib/libEGL_vita.so \
+    /lib/libGLESv2_vita.so \
+    /lib/libGLESv1_CM_vita.so \
+    /lib/egl/libEGL_vita.so \
+    /lib/egl/libGLESv2_vita.so \
+    /lib/egl/libGLESv1_CM_vita.so; do
     remove_file "$path"
 done
 
@@ -157,21 +162,22 @@ EOF
     2)
         # Stage 2 keeps Android's software GLES1 but replaces the buffer
         # allocator and composer so frames can be page-flipped through DRM.
-        stage_file "$HALS/gralloc.vita.so" /system/lib/hw/gralloc.vita.so
-        stage_file "$HALS/hwcomposer.vita.so" /system/lib/hw/hwcomposer.vita.so
+        stage_file "$HALS/gralloc.vita.so" /lib/hw/gralloc.vita.so
+        stage_file "$HALS/hwcomposer.vita.so" /lib/hw/hwcomposer.vita.so
         cat > "$WORK/egl.cfg" <<'EOF'
 0 0 android
 EOF
         ;;
     3)
-        stage_file "$HALS/gralloc.vita.so" /system/lib/hw/gralloc.vita.so
-        stage_file "$HALS/hwcomposer.vita.so" /system/lib/hw/hwcomposer.vita.so
+        stage_file "$HALS/gralloc.vita.so" /lib/hw/gralloc.vita.so
+        stage_file "$HALS/hwcomposer.vita.so" /lib/hw/hwcomposer.vita.so
 
-        # The Android loader dlopens the tag libraries from /system/lib/egl,
-        # but bionic resolves their DT_NEEDED entries from /system/lib.
+        # The Android loader dlopens the tag libraries from the device's
+        # /system/lib/egl, but bionic resolves their DT_NEEDED entries from
+        # /system/lib.  Both are lib/... inside this image.
         for lib in libEGL_vita.so libGLESv2_vita.so libGLESv1_CM_vita.so; do
-            stage_file "$HALS/$lib" "/system/lib/$lib"
-            stage_file "$HALS/$lib" "/system/lib/egl/$lib"
+            stage_file "$HALS/$lib" "/lib/$lib"
+            stage_file "$HALS/$lib" "/lib/egl/$lib"
         done
 
         cat > "$WORK/egl.cfg" <<'EOF'
@@ -181,39 +187,39 @@ EOF
         ;;
 esac
 
-stage_file "$WORK/egl.cfg" /system/lib/egl/egl.cfg
+stage_file "$WORK/egl.cfg" /lib/egl/egl.cfg
 
 if [ "$STAGE" = "1" ]; then
     for path in \
-        /system/lib/hw/gralloc.vita.so \
-        /system/lib/hw/hwcomposer.vita.so \
-        /system/lib/libEGL_vita.so \
-        /system/lib/libGLESv2_vita.so \
-        /system/lib/libGLESv1_CM_vita.so; do
+        /lib/hw/gralloc.vita.so \
+        /lib/hw/hwcomposer.vita.so \
+        /lib/libEGL_vita.so \
+        /lib/libGLESv2_vita.so \
+        /lib/libGLESv1_CM_vita.so; do
         if debugfs_exists "$path"; then
             debugfs_fail "failed to remove $path"
         fi
     done
 else
-    debugfs_exists /system/lib/hw/gralloc.vita.so \
+    debugfs_exists /lib/hw/gralloc.vita.so \
         || debugfs_fail "gralloc.vita.so not installed"
-    debugfs_exists /system/lib/hw/hwcomposer.vita.so \
+    debugfs_exists /lib/hw/hwcomposer.vita.so \
         || debugfs_fail "hwcomposer.vita.so not installed"
 fi
 
 if [ "$STAGE" = "3" ]; then
     for path in \
-        /system/lib/libEGL_vita.so \
-        /system/lib/libGLESv2_vita.so \
-        /system/lib/libGLESv1_CM_vita.so \
-        /system/lib/egl/libEGL_vita.so \
-        /system/lib/egl/libGLESv2_vita.so \
-        /system/lib/egl/libGLESv1_CM_vita.so; do
+        /lib/libEGL_vita.so \
+        /lib/libGLESv2_vita.so \
+        /lib/libGLESv1_CM_vita.so \
+        /lib/egl/libEGL_vita.so \
+        /lib/egl/libGLESv2_vita.so \
+        /lib/egl/libGLESv1_CM_vita.so; do
         debugfs_exists "$path" || debugfs_fail "$path not installed"
     done
 fi
 
-debugfs_exists /system/lib/egl/egl.cfg \
+debugfs_exists /lib/egl/egl.cfg \
     || debugfs_fail "egl.cfg not installed"
 
 echo "==> stage $STAGE installed"

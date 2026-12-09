@@ -243,6 +243,9 @@ scripts/install-system-hals.sh --stage 1 prebuilt/system-4.2.img
 
 Stage 2 installs `gralloc.vita.so` and `hwcomposer.vita.so` into
 `/system/lib/hw/` and writes `0 0 android` to `/system/lib/egl/egl.cfg`.
+The installer edits the system image directly, so the paths it passes to
+`debugfs` are relative to the image root (`/lib/hw/...`, not
+`/system/lib/hw/...`); the table above uses the device's mount points.
 
 Stage 3 additionally installs the three vendor libraries into both
 `/system/lib/` and `/system/lib/egl/`, and writes:
