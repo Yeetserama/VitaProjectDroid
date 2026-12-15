@@ -27,3 +27,7 @@ __pycache__/
 .DS_Store
 Thumbs.db
 *.swp
+
+# Local CI log captures
+build-boot-fail.log
+build-hals-fail.log

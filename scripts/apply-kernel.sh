@@ -245,9 +245,20 @@ DTB="$KERNEL_SRC/arch/arm/boot/dts/vita1000.dtb"
 [ -f "$DTB" ] || die "build did not produce $DTB"
 
 echo "==> checking the LinuxOnVita display/GPU device tree"
-[ "$(fdtget -t s "$DTB" /soc/gpu compatible)" = "vita,sgx543" ] \
+# compatible is a string list, and fdtget prints every entry on one line
+# ("vita,sgx543 img,sgx543").  Compare words instead of the whole property.
+fdt_has_string() {
+    local value
+    value=$(fdtget -t s "$DTB" "$1" "$2" 2>/dev/null) || return 1
+    case " $value " in
+        *" $3 "*) return 0 ;;
+    esac
+    return 1
+}
+
+fdt_has_string /soc/gpu compatible vita,sgx543 \
     || die "vita-drm GPU node missing from $DTB"
-[ "$(fdtget -t s "$DTB" /soc/display@e5020000 compatible)" = "vita,iftu-display" ] \
+fdt_has_string /soc/display@e5020000 compatible vita,iftu-display \
     || die "vita-drm display node missing from $DTB"
 [ "$(fdtget -t s "$DTB" /soc/display@e5020000 status)" = "okay" ] \
     || die "vita-drm display node is not enabled in $DTB"

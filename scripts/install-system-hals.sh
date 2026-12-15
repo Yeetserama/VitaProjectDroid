@@ -132,8 +132,11 @@ stage_file() {
     remove_file "$dst"
     debugfs_run "write $src $dst" || debugfs_fail "could not write $dst"
     debugfs_exists "$dst" || debugfs_fail "file is missing after write: $dst"
+    # do_write_internal already creates the file 0755, which Android accepts
+    # for a shared library.  Do not fail the install if an older debugfs does
+    # not understand the mode field.
     debugfs_run "sif $dst mode 0100644" \
-        || debugfs_fail "could not set mode on $dst"
+        || echo "install-system-hals: warning: could not set mode on $dst" >&2
 }
 
 ensure_dir /lib/egl
