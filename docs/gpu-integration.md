@@ -54,7 +54,7 @@ the same 4.2.2 system image; only HALs and properties differ.
 | Stage | Renderer | gralloc / HWC | EGL tag | Status |
 | --- | --- | --- | --- | --- |
 | 1 | Stock software GLES1 (`libGLES_android.so`) | Stock image HALs + DRM fbdev | `android` | Default; baseline bring-up |
-| 2 | Stock software GLES1 | `gralloc.vita` + `hwcomposer.vita` | `android` | Opt-in; DRM page flip under the software renderer |
+| 2 | Stock software GLES1 | `gralloc.vita` + `hwcomposer.vita` | `android` | Opt-in; DRM page flip, plus Plane B overlay for YV12 |
 | 3 | LinuxOnVita SGX543 EGL/GLES2 | `gralloc.vita` + `hwcomposer.vita` | `vita` | Opt-in; 3D acceleration |
 
 Nothing about stage 2 or 3 is automatic. The system image must be modified
@@ -69,14 +69,14 @@ scripts link it to `/dev/graphics/fb0`. This is the configuration that the
 existing 4.2.2 bring-up uses. It only supports GLES1, which is enough for
 SurfaceFlinger's `GLES11RenderEngine` and Launcher2.
 
-### Stage 2: DRM dumb buffers and page flip
+### Stage 2: DRM dumb buffers, page flip, and the Plane B overlay
 
 `gralloc.vita` allocates every buffer as a DRM dumb buffer and exports it as a
-dma-buf fd. `hwcomposer.vita` implements HWC 1.1 and owns only the
+dma-buf fd. `hwcomposer.vita` implements HWC 1.1 and owns the
 `HWC_FRAMEBUFFER_TARGET` layer:
 
-1. `prepare()` marks every application layer `HWC_FRAMEBUFFER`, because
-   SurfaceFlinger composes them with GLES.
+1. `prepare()` normally marks every application layer `HWC_FRAMEBUFFER`,
+   because SurfaceFlinger composes them with GLES.
 2. SurfaceFlinger posts its framebuffer target through
    `HWComposer::fbPost()`, which fills `disp.fbTargetHandle` and the target
    layer's acquire fence.
@@ -95,8 +95,58 @@ connector and mode it discovered at open time. Once a mode is active, every
 frame is a page flip. `blank()` clears the CRTC and restores the last
 framebuffer on unblank.
 
+#### Plane B overlay
+
+The IFTU exposes a second plane (`iftu-overlay`, Plane B) with a 1/8x-8x
+scaler, YUV-to-RGB colour-space conversion, and an immutable z-order above the
+primary plane. `hwcomposer.vita` uses it when the topmost application layer is
+suitable:
+
+- `HWC_BLENDING_NONE` (opaque), no rotate/flip transform, and fully on-screen;
+- a DRM format Plane B supports, and not skipped by SurfaceFlinger;
+- by default the layer must be `HAL_PIXEL_FORMAT_YV12`; RGB overlay is opt-in
+  because Plane B's ARGB path depends on the kernel `iftu_alpha_mode` module
+  parameter and has not been validated on hardware.
+
+`gralloc.vita` now allocates YV12 as one linear dumb buffer: a full-size luma
+plane followed by the V and U planes at `stride * height` and
+`stride * height + (stride / 2) * (height / 2)`. The kernel's 8-bpp dumb-buffer
+pitch alignment (32 bytes) keeps `chroma_pitch = luma_pitch / 2`, which is what
+Android's YV12 contract requires. `hwcomposer.vita` passes the same imported
+GEM handle for all three ADDFB2 planes with those offsets.
+
+The HWC properties are read when SurfaceFlinger opens the HWC:
+
+| Property | Default | Meaning |
+| --- | --- | --- |
+| `vita.hwc.overlay` | `1` | Master switch for Plane B overlay |
+| `vita.hwc.overlay.rgb` | `0` | Also allow opaque RGB layers on Plane B |
+
+If a `SETPLANE` update fails, the HWC marks the overlay broken, disables the
+plane, and calls the HWC `invalidate()` callback so SurfaceFlinger recomposes
+the layer with GLES on the next frame. Disabling the plane is itself a
+blocking commit; if that fails too, the next `set()` retries the disable. A
+broken overlay stays off until the HAL is reopened, so a kernel or hardware
+problem cannot trap every frame in a failed overlay path.
+
+Plane B's YUV conversion uses the kernel's fixed BT.709 matrix, so BT.601
+standard-definition video may show slightly shifted colours. The HWC 1.1 API
+carries no colourimetry information, so the matrix cannot be selected per
+frame yet.
+
+The scaling and colour conversion happen in the IFTU plane itself. PTLA is not
+used for HWC composition; the PTLA engine remains part of the kernel/GL 2D
+blit path. Plane B is the only composition offload in stage 2, and it is
+limited to one topmost layer.
+
+YV12 buffers are intended for the overlay path. If the layer is not eligible
+(for example, a status bar is above it), SurfaceFlinger falls back to GLES
+composition. The stock software renderer cannot sample YV12, and the SGX YUV
+texture path is unvalidated, so keep video fullscreen while the overlay is in
+use.
+
 Stage 2 still uses `libGLES_android.so`, so it does not provide GLES2. Its value
-is proving the gralloc/page-flip path before adding the SGX renderer.
+is proving the gralloc/page-flip/overlay path before adding the SGX renderer.
 
 ### Stage 3: SGX543 EGL and GLES2
 
@@ -153,6 +203,7 @@ looking at.
 | `RGBX_8888` | SGX543 | `DRM_FORMAT_XRGB8888` | B,G,R,X |
 | `BGRA_8888` | either | `DRM_FORMAT_ARGB8888` | B,G,R,A |
 | `RGB_565` | either | `DRM_FORMAT_RGB565` | little-endian RGB565 |
+| `YV12` | software codecs / Plane B | `DRM_FORMAT_YVU420` | Y plane, then V, then U |
 
 The selector is the `vita.gles.mode` property:
 

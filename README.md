@@ -7,7 +7,9 @@ LinuxOnVita's `vita-drm` display driver and SGX543MP4+ 3D/GLES2 userspace stack.
 **Status:** build integration is complete; **no GPU or 4.2.2 boot has been
 validated on hardware yet.** The graphics HALs and vendor GL libraries are
 opt-in, and the default image stays on the stock software renderer so the
-device remains recoverable while the new path is tested.
+device remains recoverable while the new path is tested. Stage 2's HWC also
+supports a topmost YV12 overlay through the IFTU Plane B; RGB overlay is behind
+a separate property and remains unvalidated.
 
 Not affiliated with Sony or Google. You need your own console, your own legally
 obtained firmware, and you must be comfortable with the risk of data loss.
@@ -54,7 +56,7 @@ layer can be tested independently. See
 | Stage | Renderer | Display path | Default |
 | --- | --- | --- | --- |
 | 1 | Stock software GLES1 | Stock HALs + DRM fbdev | **Yes** |
-| 2 | Stock software GLES1 | `gralloc.vita` + `hwcomposer.vita`, DRM page flip | No |
+| 2 | Stock software GLES1 | `gralloc.vita` + `hwcomposer.vita`, DRM page flip + Plane B YV12 overlay | No |
 | 3 | LinuxOnVita SGX543 GLES2 | Same HALs, SGX renders directly into gralloc buffers | No |
 
 Stage 3 uses the Android EGL loader's vendor mechanism:

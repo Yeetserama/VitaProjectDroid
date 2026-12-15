@@ -129,9 +129,10 @@ The graphics HALs and vendor GL libraries are built separately with
 2. **Graphics**: three opt-in stages are wired. Stage 1 keeps the stock
    software GLES1 renderer and the DRM fbdev path. Stage 2 adds
    `gralloc.vita` + `hwcomposer.vita` (DRM dumb buffers and page flip) under
-   the same software renderer. Stage 3 adds the LinuxOnVita SGX543 EGL/GLES2
-   stack. The default image remains stage 1 until stage 2/3 are validated on
-   hardware. See [docs/gpu-integration.md](gpu-integration.md).
+   the same software renderer, and can hand a topmost opaque YV12 layer to the
+   IFTU Plane B overlay. Stage 3 adds the LinuxOnVita SGX543 EGL/GLES2 stack.
+   The default image remains stage 1 until stage 2/3 are validated on hardware.
+   See [docs/gpu-integration.md](gpu-integration.md).
 
 3. **SELinux**: Android 4.2 SELinux policy is older. The permissive DTB should work.
 
@@ -174,7 +175,7 @@ androidonvita/
 ├── hal/
 │   ├── common/                        # gralloc handle ABI
 │   ├── gralloc.vita/                  # DRM dumb-buffer gralloc
-│   ├── hwcomposer.vita/               # HWC 1.1 page-flip HAL
+│   ├── hwcomposer.vita/               # HWC 1.1 page-flip + Plane B overlay HAL
 │   ├── vita-gles/                     # Android EGL/GLES vendor libraries
 │   └── include/                       # AOSP 4.2.2 + DRM UAPI headers
 ├── third_party/linuxonvita/           # pinned LinuxOnVita v1.8.0 stack

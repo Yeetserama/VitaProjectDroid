@@ -166,5 +166,8 @@ static inline void vita_handle_init(vita_handle_t* h)
 #ifndef VITA_DRM_FORMAT_BGR565
 #define VITA_DRM_FORMAT_BGR565 0x36314742 /* 'BG16' */
 #endif
+#ifndef VITA_DRM_FORMAT_YVU420
+#define VITA_DRM_FORMAT_YVU420 0x32315659 /* 'YV12' */
+#endif
 
 #endif /* VITA_GRALLOC_PRIV_H_ */

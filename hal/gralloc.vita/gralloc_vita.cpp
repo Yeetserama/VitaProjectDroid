@@ -138,6 +138,9 @@ unsigned int drm_format_for(int format)
         return VITA_DRM_FORMAT_ARGB8888;
     case HAL_PIXEL_FORMAT_RGB_565:
         return VITA_DRM_FORMAT_RGB565;
+    case HAL_PIXEL_FORMAT_YV12:
+        // Android YV12 is Y, then V, then U, matching DRM_FORMAT_YVU420.
+        return VITA_DRM_FORMAT_YVU420;
     default:
         return 0;
     }
@@ -147,7 +150,8 @@ int vita_alloc(int w, int h, int format, int usage,
                vita_handle_t** out_handle, int* out_stride)
 {
     int fd = drm_fd();
-    int bpp = bytes_per_pixel(format);
+    bool is_yv12 = (format == HAL_PIXEL_FORMAT_YV12);
+    int bpp = is_yv12 ? 1 : bytes_per_pixel(format);
     struct drm_mode_create_dumb create;
     struct drm_prime_handle prime;
     struct drm_gem_close close_req;
@@ -161,6 +165,8 @@ int vita_alloc(int w, int h, int format, int usage,
         return -EINVAL;
     if (w <= 0 || h <= 0 || w > 4096 || h > 4096 || bpp == 0)
         return -EINVAL;
+    if (is_yv12 && ((w & 1) || (h & 1)))
+        return -EINVAL;
     if (drm_format == 0)
         return -EINVAL;
     if (usage & GRALLOC_USAGE_PROTECTED)
@@ -168,7 +174,14 @@ int vita_alloc(int w, int h, int format, int usage,
 
     memset(&create, 0, sizeof(create));
     create.width = (uint32_t)w;
-    create.height = (uint32_t)h;
+    /*
+     * A YV12 frame is a WxH luma plane followed by two (W/2)x(H/2) chroma
+     * planes.  A DRM dumb buffer is physically linear, so allocate one buffer
+     * tall enough for all three planes and let the HWC describe the chroma
+     * offsets to ADDFB2.  The kernel aligns 8-bpp pitches to 32 bytes, which
+     * keeps chroma_pitch = luma_pitch / 2 (a multiple of 16) valid.
+     */
+    create.height = is_yv12 ? (uint32_t)(h + h / 2) : (uint32_t)h;
     create.bpp = (uint32_t)(bpp * 8);
 
     if (ioctl(fd, DRM_IOCTL_MODE_CREATE_DUMB, &create) < 0) {
@@ -177,6 +190,13 @@ int vita_alloc(int w, int h, int format, int usage,
         VITA_LOGE("CREATE_DUMB %dx%d bpp=%d failed: %s", w, h, bpp * 8,
                   strerror(errno));
         return err;
+    }
+    if (is_yv12 && (create.pitch & 1U)) {
+        memset(&close_req, 0, sizeof(close_req));
+        close_req.handle = create.handle;
+        ioctl(fd, DRM_IOCTL_GEM_CLOSE, &close_req);
+        VITA_LOGE("YV12 pitch %u is not even", create.pitch);
+        return -EINVAL;
     }
 
     memset(&prime, 0, sizeof(prime));
