@@ -623,6 +623,8 @@ int discover_display(VitaHwc* v)
         VITA_LOGE("GETRESOURCES(ids) failed: %s", strerror(errno));
         return -errno;
     }
+    VITA_LOGI("DRM resources: %u CRTC(s), %u connector(s), %u encoder(s)",
+              count_crtcs, count_connectors, count_encoders);
 
     for (uint32_t i = 0; i < count_connectors; i++) {
         struct drm_mode_get_connector conn;
@@ -635,10 +637,17 @@ int discover_display(VitaHwc* v)
 
         memset(&conn, 0, sizeof(conn));
         conn.connector_id = connectors[i];
-        if (xioctl(v->drm_fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) < 0)
+        if (xioctl(v->drm_fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) < 0) {
+            VITA_LOGW("GETCONNECTOR(%u) probe failed: %s", connectors[i],
+                      strerror(errno));
             continue;
-        if (conn.connection != 1 /* DRM_MODE_CONNECTED */ || conn.count_modes == 0)
+        }
+        if (conn.connection != 1 /* DRM_MODE_CONNECTED */ || conn.count_modes == 0) {
+            VITA_LOGI("connector %u type=%u status=%u modes=%u skipped",
+                      conn.connector_id, conn.connector_type, conn.connection,
+                      conn.count_modes);
             continue;
+        }
 
         mode_count = conn.count_modes;
         if (mode_count > (uint32_t)kMaxModes)
@@ -649,8 +658,24 @@ int discover_display(VitaHwc* v)
         conn.encoders_ptr = (uint64_t)(uintptr_t)conn_encoders;
         conn.count_modes = mode_count;
         conn.count_encoders = kMaxEncoders;
-        if (xioctl(v->drm_fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) < 0)
+        /*
+         * The probe call reported count_props, but no property arrays were
+         * supplied.  The kernel returns -EFAULT if count_props is nonzero
+         * with a NULL props_ptr, so ask for counts only on this call too.
+         */
+        conn.count_props = 0;
+        conn.props_ptr = 0;
+        conn.prop_values_ptr = 0;
+        if (xioctl(v->drm_fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) < 0) {
+            VITA_LOGW("GETCONNECTOR(%u) modes/encoders failed: %s",
+                      connectors[i], strerror(errno));
             continue;
+        }
+
+        VITA_LOGI("connector %u type=%u modes=%u encoders=%u encoder=%u mm=%ux%u",
+                  conn.connector_id, conn.connector_type, conn.count_modes,
+                  conn.count_encoders, conn.encoder_id, conn.mm_width,
+                  conn.mm_height);
 
         /*
          * The internal DSI panel is the primary display.  An HDMI connector
@@ -671,13 +696,19 @@ int discover_display(VitaHwc* v)
         encoder_id = conn.encoder_id;
         if (encoder_id == 0 && conn.count_encoders > 0)
             encoder_id = conn_encoders[0];
+        if (encoder_id == 0) {
+            VITA_LOGW("connector %u has no encoder", conn.connector_id);
+            continue;
+        }
 
         struct drm_mode_get_encoder enc;
         memset(&enc, 0, sizeof(enc));
         enc.encoder_id = encoder_id;
-        if (encoder_id == 0 ||
-            xioctl(v->drm_fd, DRM_IOCTL_MODE_GETENCODER, &enc) < 0)
+        if (xioctl(v->drm_fd, DRM_IOCTL_MODE_GETENCODER, &enc) < 0) {
+            VITA_LOGW("GETENCODER(%u) failed: %s", encoder_id,
+                      strerror(errno));
             continue;
+        }
 
         uint32_t crtc_id = enc.crtc_id;
         if (crtc_id == 0) {
@@ -688,8 +719,11 @@ int discover_display(VitaHwc* v)
                 }
             }
         }
-        if (crtc_id == 0)
+        if (crtc_id == 0) {
+            VITA_LOGW("encoder %u has no usable CRTC (possible_crtcs=0x%x)",
+                      encoder_id, enc.possible_crtcs);
             continue;
+        }
 
         v->connector_id = conn.connector_id;
         v->encoder_id = encoder_id;
